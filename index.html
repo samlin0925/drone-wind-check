@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#0b1220">
+<meta name="author" content="Sam Lin">
+<meta name="description" content="空拍機適飛評估：風速、陣風、高空風、降雨、夜間與機場距離，一眼判斷能不能飛。作者 Sam Lin。">
+<title>空拍機適飛評估</title>
+
+<!-- Leaflet 地圖套件：unpkg 失敗時自動改用 cdnjs -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>window.L || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"><\/script>');</script>
+
+<style>
+  /*
+   * 空拍機適飛評估｜作者 Sam Lin（samlin0925@gmail.com）
+   * 版面：手機（< 700px）單欄｜平板（700–1099px）地圖在上、資訊兩欄｜電腦（≥ 1100px）一屏儀表板
+   */
+  :root{
+    --bg:#0b1220; --card:#131c2e; --card2:#1a2540; --line:#26334f;
+    --text:#e6edf7; --muted:#8a9bb8; --accent:#38bdf8; --accent2:#0ea5e9;
+    --green:#22c55e; --yellow:#f59e0b; --red:#ef4444;
+    --green-bg:rgba(34,197,94,.14); --yellow-bg:rgba(245,158,11,.15); --red-bg:rgba(239,68,68,.15);
+    --radius:14px;
+  }
+  *{box-sizing:border-box;min-width:0}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;line-height:1.45;font-size:14px}
+  button,input,select{font:inherit;color:inherit}
+  a{color:var(--accent)}
+  .app{padding:8px max(10px,env(safe-area-inset-left)) calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;max-width:1800px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px}
+  .muted{color:var(--muted)}
+  .v-red{color:#fca5a5} .v-yellow{color:#fcd34d} .v-green{color:#86efac}
+  .btn{border:0;border-radius:10px;padding:8px 12px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:40px;text-decoration:none;font-size:13.5px}
+  .btn-primary{background:var(--accent2);color:#fff}
+  .btn-ghost{background:var(--card2);border:1px solid var(--line);color:var(--text)}
+  .btn-danger{background:var(--red-bg);border:1px solid rgba(239,68,68,.4);color:#fca5a5}
+  .btn-sm{min-height:34px;padding:5px 10px;font-size:12.5px}
+  .btn:disabled{opacity:.6;cursor:wait}
+  .icon-btn{width:40px;height:40px;flex:none;border-radius:10px;border:1px solid var(--line);background:var(--card2);cursor:pointer;font-size:17px;display:grid;place-items:center}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* ===== 頂部列 ===== */
+  .top{display:flex;align-items:center;gap:8px}
+  .brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;white-space:nowrap}
+  .logo{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),#6366f1);font-size:18px;flex:none}
+  .search{position:relative;flex:1;display:flex;max-width:560px}
+  .search input{flex:1;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 40px 9px 12px;font-size:16px;outline:none;min-height:40px}
+  .search input:focus{border-color:var(--accent)}
+  .search .go{position:absolute;right:3px;top:3px;bottom:3px;width:36px;border:0;background:transparent;cursor:pointer;font-size:16px}
+  .set-chip{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card2);border-radius:10px;padding:0 11px;min-height:40px;cursor:pointer;white-space:nowrap;font-size:13px;color:var(--muted)}
+  .set-chip b{color:var(--accent);font-size:15px}
+  #gpsBtn{margin-left:auto}
+
+  .results{position:absolute;left:0;right:0;top:calc(100% + 4px);list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;overflow:auto;max-height:min(70vh,520px);display:none;z-index:2000;box-shadow:0 12px 34px rgba(0,0,0,.55);background:var(--card2)}
+  .results.show{display:block}
+  .results li{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+  .results li:last-child{border-bottom:0}
+  .results li.item:hover,.results li.item.active{background:#22305a}
+  .results li small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
+  .results li.head{cursor:default;font-size:12px;color:var(--muted);background:rgba(255,255,255,.03);padding:5px 12px}
+  .results li.tip{cursor:default;font-size:12.5px;color:#fde68a;background:rgba(245,158,11,.08);line-height:1.55}
+  .results li.info{cursor:default;color:var(--muted)}
+  .badge{display:inline-block;font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:999px;margin-left:5px;vertical-align:1px}
+  .bd-house{background:var(--green-bg);color:#86efac} .bd-poi{background:rgba(56,189,248,.15);color:#7dd3fc}
+  .bd-road{background:var(--yellow-bg);color:#fcd34d} .bd-area{background:rgba(148,163,184,.18);color:#cbd5e1}
+  .bd-src{background:transparent;color:var(--muted);font-weight:400}
+
+  /* ===== 常用地點 ===== */
+  .favbar{display:flex;align-items:center;gap:6px}
+  .fav-chips{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:none;padding:1px 0}
+  .fav-chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card2);border-radius:999px;padding:6px 12px 6px 10px;font-size:13px;cursor:pointer;white-space:nowrap;min-height:34px}
+  .chip.active{border-color:var(--accent);background:rgba(14,165,233,.16)}
+  .chip .dot{width:9px;height:9px;border-radius:50%;background:#64748b;flex:none}
+  .dot.s-green{background:var(--green)} .dot.s-yellow{background:var(--yellow)} .dot.s-red{background:var(--red)}
+  .chip small{color:var(--muted);font-size:11px}
+  .fav-empty{font-size:12.5px;color:var(--muted);white-space:nowrap;padding:6px 2px}
+
+  /* ===== 主區 ===== */
+  .main{display:grid;gap:8px}
+  .map-panel{display:flex;flex-direction:column;padding:0;overflow:hidden}
+  #map{height:36vh;min-height:230px;background:#0f172a;z-index:0}
+  .map-info{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;font-size:12.5px;border-top:1px solid var(--line)}
+  .map-info .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+  .map-info .coord{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .map-info .icon-btn{width:34px;height:34px;font-size:15px}
+  .map-fail{height:100%;display:grid;place-items:center;text-align:center;color:var(--muted);padding:16px}
+  .drone-pin{width:28px;height:28px;border-radius:50% 50% 50% 0;background:var(--accent2);transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 3px 10px rgba(0,0,0,.5)}
+  .drone-pin::after{content:"";position:absolute;width:8px;height:8px;background:#fff;border-radius:50%;top:7px;left:7px}
+  .map-emoji{font-size:16px;line-height:1;filter:drop-shadow(0 1px 2px rgba(0,0,0,.7))}
+  .side{display:grid;gap:8px;align-content:start}
+
+  /* ===== 結論卡 ===== */
+  .summary{padding:0;overflow:hidden}
+  .sum-in{padding:12px 14px}
+  .summary.s-green .sum-in{background:linear-gradient(135deg,rgba(34,197,94,.26),rgba(34,197,94,.03))}
+  .summary.s-yellow .sum-in{background:linear-gradient(135deg,rgba(245,158,11,.28),rgba(245,158,11,.03))}
+  .summary.s-red .sum-in{background:linear-gradient(135deg,rgba(239,68,68,.28),rgba(239,68,68,.03))}
+  .sum-top{display:flex;align-items:center;gap:10px}
+  .sum-top .emo{font-size:34px;line-height:1}
+  .sum-top h3{margin:0;font-size:23px;line-height:1.15}
+  .s-green .sum-top h3{color:#86efac} .s-yellow .sum-top h3{color:#fcd34d} .s-red .sum-top h3{color:#fca5a5}
+  .when{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
+  .when button{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:11.5px;cursor:pointer;margin-left:4px;color:var(--text)}
+  .air-chip{margin-left:auto;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;white-space:nowrap;cursor:pointer;border:0}
+  .a-red{background:var(--red-bg);color:#fca5a5} .a-yellow{background:var(--yellow-bg);color:#fcd34d} .a-info{background:rgba(148,163,184,.15);color:#cbd5e1}
+  .sum-reasons{margin:8px 0 0;font-size:13.5px}
+  .meter{margin-top:10px}
+  .meter-nums{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .meter-nums b{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1}
+  .meter-nums .lim{font-size:16px;color:var(--accent);font-weight:700}
+  .meter-nums small{color:var(--muted);font-size:12px}
+  .gauge{position:relative;height:10px;border-radius:999px;margin:9px 0 3px;background:linear-gradient(90deg,var(--green) 0 53.3%,var(--yellow) 53.3% 66.7%,var(--red) 66.7% 100%)}
+  .gauge .needle{position:absolute;top:-5px;width:4px;height:20px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 0 2px rgba(0,0,0,.45);transition:left .4s}
+  .gauge-scale{position:relative;height:13px;font-size:10.5px;color:var(--muted)}
+  .gauge-scale span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+  .sum-next{margin:8px 0 0;font-size:12.5px;color:var(--muted)}
+  .placeholder{padding:22px 14px;text-align:center;color:var(--muted)}
+  .placeholder .ico{font-size:30px;display:block;margin-bottom:4px}
+
+  /* ===== 資訊分頁卡（數據／空域／實測） ===== */
+  .info{padding:0;overflow:hidden}
+  .info-tabs{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line)}
+  .info-tabs button{border:0;background:transparent;padding:10px 4px;cursor:pointer;color:var(--muted);font-weight:600;font-size:13px;position:relative;min-height:42px}
+  .info-tabs button.on{color:var(--text);box-shadow:inset 0 -3px 0 var(--accent)}
+  .info-tabs .bdot{position:absolute;top:8px;margin-left:3px;width:8px;height:8px;border-radius:50%}
+  .info-body{padding:10px 12px}
+  .grid-m{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+  .grid-m div{background:var(--card2);border-radius:10px;padding:6px 9px}
+  .grid-m label{display:block;font-size:11px;color:var(--muted);white-space:nowrap}
+  .grid-m b{font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .grid-m .is-crit{box-shadow:inset 0 0 0 2px var(--accent)}
+  .grid-m .c-red{background:var(--red-bg)} .grid-m .c-yellow{background:var(--yellow-bg)}
+  .note{font-size:12px;color:var(--muted);margin:8px 0 0}
+  .air-status{border-radius:10px;padding:9px 11px;font-weight:700;font-size:13.5px}
+  .air-status small{display:block;font-weight:400;font-size:12px;opacity:.9;margin-top:2px}
+  .air-zone{font-size:12.5px;color:var(--muted);margin:8px 0}
+  .btn-row{display:flex;flex-wrap:wrap;gap:6px}
+  .st-head{font-size:13px;display:flex;flex-wrap:wrap;gap:2px 6px;align-items:baseline}
+  .st-head span{color:var(--muted);font-size:12px;margin-left:auto}
+  .grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 4px}
+  .grid-3 div{background:var(--card2);border-radius:10px;padding:6px 8px}
+  .grid-3 label{display:block;font-size:11px;color:var(--muted)}
+  .grid-3 b{font-size:16px;font-variant-numeric:tabular-nums}
+  .grid-3 small{display:block;font-size:11px;color:var(--muted)}
+  .msg{font-size:12.5px;margin:4px 0} .msg.red{color:#fca5a5} .msg.yellow{color:#fcd34d}
+  details.raw{font-size:12px;color:var(--muted);margin-top:4px} details.raw code{display:block;word-break:break-all;color:var(--text);margin-top:3px}
+
+  /* ===== 7 天時間軸 ===== */
+  .timeline{padding:8px 10px}
+  .tl-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .tl-head h2{margin:0;font-size:13.5px;color:var(--muted);font-weight:600}
+  .legend{display:flex;gap:10px;font-size:11.5px;color:var(--muted);margin-left:auto;flex-wrap:wrap}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;vertical-align:-1px;margin-right:3px}
+  .tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-bottom:6px}
+  .tabs::-webkit-scrollbar{display:none}
+  .tab{flex:1 0 104px;border:1px solid var(--line);background:var(--card2);border-radius:10px;padding:6px 9px;cursor:pointer;text-align:left;color:var(--text)}
+  .tab.active{border-color:var(--accent);background:rgba(14,165,233,.16)}
+  .tab .t1{display:flex;align-items:center;gap:5px;font-weight:700;font-size:13.5px;white-space:nowrap}
+  .tab .t1 small{font-weight:400;color:var(--muted);font-size:11.5px}
+  .tab .t1 .ic{margin-left:auto;font-size:17px}
+  .tab .t2{font-size:11.5px;margin-top:1px;white-space:nowrap}
+  .mini{display:grid;grid-template-columns:repeat(24,1fr);gap:1px;height:5px;margin-top:5px;border-radius:3px;overflow:hidden}
+  .mini span{background:transparent}
+  .mini .s-green{background:var(--green)} .mini .s-yellow{background:var(--yellow)} .mini .s-red{background:var(--red)} .mini .s-night{background:#475569}
+  .strip-wrap{display:flex;align-items:stretch;gap:4px}
+  .strip-nav{flex:none;width:28px;border:1px solid var(--line);background:var(--card2);border-radius:10px;cursor:pointer;font-size:18px;color:var(--muted)}
+  .strip{position:relative;flex:1;display:flex;gap:5px;overflow-x:auto;scroll-behavior:smooth;scroll-snap-type:x proximity;padding-bottom:6px;scrollbar-width:thin;scrollbar-color:#334155 transparent}
+  .strip::-webkit-scrollbar{height:8px} .strip::-webkit-scrollbar-thumb{background:#334155;border-radius:4px}
+  .day-sep{flex:none;width:46px;border-radius:10px;background:linear-gradient(180deg,#1e3a5f,#172554);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13.5px;font-weight:700;scroll-snap-align:start;text-align:center;line-height:1.15}
+  .day-sep small{color:#93c5fd;font-size:11px;font-weight:400}
+  .hc{flex:none;width:76px;border-radius:11px;padding:6px 4px 7px;text-align:center;cursor:pointer;border:1px solid transparent;border-top:4px solid #64748b;background:var(--card2);display:flex;flex-direction:column;gap:2px;line-height:1.2;scroll-snap-align:start;position:relative}
+  .hc.s-green{border-top-color:var(--green);background:linear-gradient(180deg,rgba(34,197,94,.20),rgba(34,197,94,.05))}
+  .hc.s-yellow{border-top-color:var(--yellow);background:linear-gradient(180deg,rgba(245,158,11,.24),rgba(245,158,11,.06))}
+  .hc.s-red{border-top-color:var(--red);background:linear-gradient(180deg,rgba(239,68,68,.26),rgba(239,68,68,.07))}
+  .hc.s-wx{border-top-color:var(--red);background:repeating-linear-gradient(135deg,rgba(239,68,68,.22) 0 6px,rgba(239,68,68,.10) 6px 12px)}
+  .hc.s-night{border-top-color:#475569;background:linear-gradient(180deg,#1e293b,#172033);color:#cbd5e1}
+  .hc.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+  .hc.now::after{content:"現在";position:absolute;top:-1px;right:3px;font-size:9.5px;background:#fff;color:#0b1220;border-radius:0 0 5px 5px;padding:0 4px;font-weight:700}
+  .hc-time{font-size:14.5px;font-weight:700;font-variant-numeric:tabular-nums}
+  .hc-icon{font-size:23px;line-height:1.1}
+  .hc-tag{font-size:11.5px;font-weight:700}
+  .s-green .hc-tag{color:#86efac} .s-yellow .hc-tag{color:#fcd34d} .s-red .hc-tag,.s-wx .hc-tag{color:#fca5a5} .s-night .hc-tag{color:#94a3b8}
+  .hc-wind b{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+  .hc-sub{font-size:11.5px;color:#cbd5e1;white-space:nowrap;font-variant-numeric:tabular-nums}
+
+  footer{font-size:12px;color:var(--muted);text-align:center;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;padding:2px 0}
+  footer a,footer button{color:var(--muted);background:none;border:0;cursor:pointer;padding:0;font-size:12px;text-decoration:underline}
+
+  /* ===== 對話框（手機為底部抽屜） ===== */
+  .modal{position:fixed;inset:0;background:rgba(2,6,23,.7);display:none;align-items:center;justify-content:center;z-index:3000;padding:14px}
+  .modal.show{display:flex}
+  .modal-box{background:var(--card);border:1px solid var(--line);border-radius:16px;max-width:620px;width:100%;max-height:88vh;overflow:auto;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+  .modal-box h3{margin:0 0 10px;font-size:17px;display:flex;align-items:center;gap:6px}
+  .modal-box h4{margin:16px 0 6px;font-size:14px;color:var(--accent)}
+  .modal-box p,.modal-box li{font-size:13.5px;color:#cbd5e1}
+  .modal-box ul{padding-left:20px;margin:6px 0}
+  .modal-box code{background:var(--card2);padding:1px 5px;border-radius:5px;font-size:12px}
+  .modal-box pre{background:var(--card2);padding:8px 10px;border-radius:8px;font-size:11.5px;overflow:auto}
+  .close-x{margin-left:auto;background:transparent;border:0;font-size:22px;cursor:pointer;color:var(--muted);width:40px;height:40px}
+  .set-row{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+  .set-row>span{font-size:13.5px;color:var(--muted)}
+  .set-row select{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 8px;font-size:15px;color:var(--text)}
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
+  .seg button{border:0;background:transparent;border-radius:8px;padding:8px 4px;cursor:pointer;font-size:13px;color:var(--muted);line-height:1.2}
+  .seg button b{display:block;color:var(--text);font-size:14.5px}
+  .seg button.active{background:var(--accent2);color:#e0f2fe} .seg button.active b{color:#fff}
+  .switch{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13.5px}
+  .switch input{width:20px;height:20px;accent-color:var(--accent2)}
+  .limit-out{margin-top:12px;background:var(--card2);border:1px dashed var(--line);border-radius:12px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;font-size:13px}
+  .limit-out b{font-size:22px;color:var(--accent)}
+  .field{display:block;margin:8px 0}
+  .field span{display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px}
+  .field input{width:100%;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:16px;outline:none}
+  .icon-pick{display:flex;flex-wrap:wrap;gap:6px}
+  .icon-pick button{width:42px;height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card2);font-size:19px;cursor:pointer}
+  .icon-pick button.on{border-color:var(--accent);background:rgba(14,165,233,.2)}
+  .fav-row{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:6px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+  .fav-row select{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 2px;font-size:18px;text-align:center}
+  .fav-row input{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:15px;width:100%}
+  .fav-row small{display:block;color:var(--muted);font-size:11px;margin-top:2px}
+  .fav-row .acts{display:flex;gap:4px}
+  .author{display:flex;align-items:center;gap:12px;background:var(--card2);border-radius:12px;padding:12px}
+  .author .av{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(135deg,var(--accent),#6366f1);font-weight:800;font-size:17px;flex:none}
+  .author b{font-size:15px}
+  .diag-list{list-style:none;padding:0;margin:0}
+  .diag-list li{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+  .diag-list li small{display:block;color:var(--muted)}
+  .diag-tip{margin-top:8px;padding:9px 11px;border-radius:10px;background:var(--yellow-bg);color:#fde68a;font-size:12.5px;line-height:1.6}
+  .spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,.2);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;display:inline-block;vertical-align:middle}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.spinner{animation:none}.gauge .needle{transition:none}.strip{scroll-behavior:auto}}
+  .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(220%);visibility:hidden;background:#1e293b;border:1px solid var(--line);padding:10px 16px;border-radius:12px;font-size:13.5px;box-shadow:0 8px 24px rgba(0,0,0,.45);transition:transform .25s;z-index:4000;max-width:92vw;text-align:center}
+  .toast.show{transform:translateX(-50%) translateY(0);visibility:visible}
+
+  /* ===== 手機 ===== */
+  @media (max-width:699px){
+    .top{flex-wrap:wrap}
+    .brand .t{display:none}
+    .search{order:5;flex:1 1 100%;max-width:none}
+    .set-chip .lbl{display:none}
+    .strip-nav,.legend{display:none}
+    .modal{align-items:flex-end;padding:0}
+    .modal-box{border-radius:18px 18px 0 0;max-height:90vh}
+    .grid-m b{font-size:14.5px}
+  }
+  /* ===== 平板 ===== */
+  @media (min-width:700px) and (max-width:1099px){
+    #map{height:40vh}
+    .side{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  /* ===== 電腦：一屏儀表板 ===== */
+  @media (min-width:1100px){
+    .main{grid-template-columns:minmax(0,1.25fr) minmax(400px,1fr)}
+    .search{max-width:560px}
+  }
+  @media (min-width:1100px) and (min-height:680px){
+    html,body{height:100%;overflow:hidden}
+    .app{height:100vh}
+    .main{flex:1;min-height:0}
+    .map-panel{min-height:0}
+    #map{flex:1;height:auto;min-height:0}
+    .side{min-height:0;overflow:auto}
+  }
+  @media (min-width:1100px) and (max-height:820px){
+    .hc-icon{font-size:20px} .hc-wind b{font-size:18px} .tab .t2{display:none} .sum-in{padding:10px 12px} .meter-nums b{font-size:26px}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ========== 頂部列 ========== -->
+  <header class="top">
+    <div class="brand"><div class="logo" aria-hidden="true">🛸</div><span class="t">空拍機適飛評估</span></div>
+    <form class="search" id="searchForm" autocomplete="off" role="search">
+      <input id="searchInput" type="search" enterkeyhint="search" aria-label="搜尋地點" aria-controls="searchResults"
+             placeholder="地址、地標、座標或 Google 地圖網址">
+      <button class="go" type="submit" aria-label="搜尋">🔍</button>
+      <ul class="results" id="searchResults" role="listbox"></ul>
+    </form>
+    <button class="icon-btn" id="gpsBtn" type="button" title="定位到目前位置" aria-label="定位到目前位置">📡</button>
+    <button class="set-chip" id="setBtn" type="button" title="機型與安全門檻設定" aria-label="機型與安全門檻設定">⚙️ <span class="lbl">上限</span> <b id="limitVal">—</b> m/s · <span id="altLabel">80m</span></button>
+    <button class="icon-btn" id="aboutBtn" type="button" title="關於、說明與連線診斷" aria-label="關於、說明與連線診斷">ⓘ</button>
+  </header>
+
+  <!-- ========== 常用地點 ========== -->
+  <nav class="favbar" aria-label="常用地點">
+    <div class="fav-chips" id="favChips"></div>
+    <button class="btn btn-ghost btn-sm" id="favManageBtn" type="button" title="管理常用地點">⭐ 管理</button>
+  </nav>
+
+  <!-- ========== 主區 ========== -->
+  <main class="main">
+    <section class="card map-panel" aria-label="地圖">
+      <div id="map"></div>
+      <div class="map-info">
+        <span class="name" id="locName">點地圖、搜尋或按 📡 定位</span>
+        <span class="coord" id="locCoord"></span>
+        <button class="icon-btn" id="starBtn" type="button" title="收藏此地點" aria-label="收藏此地點">☆</button>
+        <button class="icon-btn" id="shareBtn" type="button" title="分享此地點" aria-label="分享此地點">🔗</button>
+      </div>
+    </section>
+
+    <section class="side">
+      <div class="card summary" id="summaryCard" aria-live="polite"><div class="placeholder"><span class="ico">🗺️</span>先選擇飛行地點</div></div>
+      <div class="card info">
+        <div class="info-tabs" role="tablist">
+          <button type="button" data-tab="data" class="on" role="tab">📊 數據</button>
+          <button type="button" data-tab="air" role="tab">🚫 空域<span class="bdot" id="airDot"></span></button>
+          <button type="button" data-tab="obs" role="tab">📡 實測</button>
+        </div>
+        <div class="info-body" id="infoBody"><div class="muted">選擇地點後顯示</div></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ========== 7 天時間軸 ========== -->
+  <section class="card timeline">
+    <div class="tl-head">
+      <h2>🗓️ 未來 7 天</h2>
+      <div class="legend"><span><i style="background:var(--green)"></i>適合</span><span><i style="background:var(--yellow)"></i>謹慎</span><span><i style="background:var(--red)"></i>不建議</span><span><i style="background:#475569"></i>夜間</span></div>
+    </div>
+    <div class="tabs" id="dayTabs" role="tablist" aria-label="選擇日期"></div>
+    <div class="strip-wrap">
+      <button class="strip-nav" id="stripPrev" type="button" aria-label="往前">‹</button>
+      <div class="strip" id="strip"><div class="placeholder" style="padding:14px;width:100%">選擇地點後顯示</div></div>
+      <button class="strip-nav" id="stripNext" type="button" aria-label="往後">›</button>
+    </div>
+  </section>
+
+  <footer>
+    <span>© 2026 Sam Lin</span>
+    <a id="mailLink" href="#">聯絡作者</a>
+    <button type="button" data-open="aboutModal">關於・資料來源・免責聲明</button>
+    <span>僅供參考，空域以民航局為準</span>
+  </footer>
+</div>
+
+<!-- ========== 設定 ========== -->
+<div class="modal" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+  <div class="modal-box">
+    <h3 id="setTitle">⚙️ 機型與安全門檻 <button class="close-x" data-close="settingsModal" aria-label="關閉">✕</button></h3>
+    <label class="set-row"><span>機型最大抗風</span>
+      <select id="levelSel"><option value="3">3 級（5.4 m/s）</option><option value="4">4 級（7.9 m/s）</option><option value="5">5 級（10.7 m/s）</option><option value="6">6 級（13.8 m/s）</option></select>
+    </label>
+    <label class="set-row"><span>安全保守降級</span>
+      <select id="bufferSel"><option value="0">不降級（0 級）</option><option value="1">調小 1 級（推薦）</option><option value="2">調小 2 級（新手/海邊）</option></select>
+    </label>
+    <div class="set-row"><span>評估高度</span>
+      <div class="seg" id="altSeg"><button type="button" data-alt="10"><b>10m</b>地面</button><button type="button" data-alt="80"><b>80m</b>中低空</button><button type="button" data-alt="120"><b>120m</b>法規上限</button></div>
+    </div>
+    <div class="set-row"><span>夜間</span><label class="switch"><input type="checkbox" id="nightChk" checked>日落後至日出前視為禁飛</label></div>
+    <div class="limit-out"><div>安全風速上限<div class="muted" style="font-size:12px" id="limitDesc"></div></div><div><b id="limitVal2">—</b> m/s</div></div>
+    <p class="muted" style="font-size:12px;margin:10px 0 0">關鍵風速 = max(10m 陣風, 所選高度風速)。超過上限為「不建議」，達 80% 為「謹慎」。</p>
+  </div>
+</div>
+
+<!-- ========== 收藏／管理（動態內容） ========== -->
+<div class="modal" id="dlg" role="dialog" aria-modal="true"><div class="modal-box" id="dlgBox"></div></div>
+
+<!-- ========== 關於 ========== -->
+<div class="modal" id="aboutModal" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+  <div class="modal-box">
+    <h3 id="aboutTitle">ⓘ 關於本工具 <button class="close-x" data-close="aboutModal" aria-label="關閉">✕</button></h3>
+    <div class="author">
+      <div class="av">SL</div>
+      <div><b>Sam Lin</b><div class="muted" style="font-size:12.5px">作者・意見回饋與合作</div>
+        <a id="mailLink2" href="#">✉️ 寄信給作者</a> <span class="muted" id="mailText" style="font-size:12.5px"></span></div>
+    </div>
+
+    <h4>使用方式</h4>
+    <ul>
+      <li>搜尋地址或地標、按 📡 定位，或直接點地圖選點；標記可以拖曳微調。</li>
+      <li><b>Google 地圖找得到的地點</b>：在 Google 地圖上按右鍵（手機長按）複製座標，或複製完整網址，貼進搜尋框即可精準定位。短網址 maps.app.goo.gl 請先開啟後再複製網址列。</li>
+      <li>⭐ 收藏常用地點，標籤上的圓點是該地點<b>現在</b>的適飛狀態；🔗 可分享地點連結給朋友。</li>
+      <li>下方 7 天時間軸可點日期跳轉、左右滑動，點任一小時看詳細數據。</li>
+    </ul>
+
+    <h4>判斷規則</h4>
+    <ul>
+      <li>關鍵風速 = max(10m 陣風, 所選高度風速)；超過安全上限 → 不建議，達 80% → 謹慎。</li>
+      <li>降雨（天氣代碼 ≥ 51）、起霧、降雨機率 ≥ 50%、夜間（可關閉）→ 不建議。</li>
+      <li>能見度 &lt; 1 km、氣溫 &lt; 5°C 或 &gt; 35°C → 至少為謹慎。</li>
+      <li>圖示：⛈️雷雨 🌧️下雨 ☔雨機率高 🌫️霧 💨強風 🍃風偏大 🌙夜間 🥶低溫 🥵高溫</li>
+    </ul>
+
+    <h4>空域（禁航區）</h4>
+    <ul>
+      <li>民航局目前未提供公開 API，本工具的<b>機場警示圈</b>（5 km 紅／10 km 黃）只是距離提示，<b>不是官方禁航範圍</b>，機場位置為約略值。</li>
+      <li>可在「🚫 空域」分頁匯入 GeoJSON／KML 圖資自動比對；圓形區域可用 Point 加 <code>radius</code>（公尺）。</li>
+      <li>起飛前務必至 <a href="https://drone.caa.gov.tw/" target="_blank" rel="noopener">民航局遙控無人機管理資訊系統</a> 或 DRONE MAP App 確認。</li>
+    </ul>
+
+    <h4>資料來源與授權</h4>
+    <ul>
+      <li>天氣預報：<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>（CC BY 4.0，免費 API 限非商業使用）</li>
+      <li>機場即時觀測：<a href="https://mesonet.agron.iastate.edu/" target="_blank" rel="noopener">Iowa Environmental Mesonet</a>（METAR）</li>
+      <li>地址搜尋：<a href="https://nominatim.org/" target="_blank" rel="noopener">Nominatim</a>、<a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>，資料 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors（ODbL）</li>
+      <li>底圖：內政部國土測繪中心 臺灣通用電子地圖／正射影像（依<a href="https://data.gov.tw/license" target="_blank" rel="noopener">政府資料開放授權條款</a>提供）；© OpenStreetMap contributors</li>
+      <li>地圖程式庫：<a href="https://leafletjs.com/" target="_blank" rel="noopener">Leaflet</a>（BSD-2）</li>
+    </ul>
+
+    <h4>免責聲明</h4>
+    <p>本工具為個人開發的免費參考工具。天氣資料來自數值模式預報與機場觀測，可能與現場實際狀況不同；空域提示非官方圖資，不保證完整或正確。是否起飛應由操作人依《民用航空法》及《遙控無人機管理規則》自行判斷並負責，作者不對因使用本工具所生之任何損失負責。</p>
+
+    <h4>隱私</h4>
+    <p>本網頁沒有自己的伺服器，不蒐集個人資料。設定、常用地點與最近搜尋只存在你的瀏覽器（localStorage）。查詢時，座標與搜尋文字會直接送到上述資料服務。</p>
+
+    <h4>連線診斷</h4>
+    <button class="btn btn-ghost btn-sm" id="diagBtn" type="button">開始檢查</button>
+    <div id="diagOut" style="margin-top:8px;font-size:13px" class="muted">資料或地圖載入失敗時，按「開始檢查」找出被擋住的環節。</div>
+
+    <h4>匯入圖資格式範例</h4>
+<pre>{"type":"FeatureCollection","features":[
+ {"type":"Feature","properties":{"name":"某某禁止區"},"geometry":{"type":"Polygon",
+  "coordinates":[[[121.50,25.03],[121.52,25.03],[121.52,25.05],[121.50,25.03]]]}},
+ {"type":"Feature","properties":{"name":"某電廠 3km","radius":3000},
+  "geometry":{"type":"Point","coordinates":[121.6,25.1]}}]}</pre>
+    <p class="muted" style="font-size:12px">版本 2026.11・作者 Sam Lin</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+/* =========================================================================
+ *  空拍機適飛評估
+ *  作者：Sam Lin（samlin0925@gmail.com）
+ *  - 地點：GPS／強化地址搜尋（Nominatim＋Photon）／Google 網址與座標／地圖點選／常用地點／分享連結
+ *  - 預報：Open-Meteo 未來 7 天逐小時｜實測：IEM 機場 METAR｜空域：機場警示＋匯入圖資＋官方連結
+ * ========================================================================= */
+const AUTHOR = { name: 'Sam Lin', user: 'samlin0925', domain: 'gmail.com' };
+
+/* ---------- 常數 ---------- */
+const BEAUFORT_MAX = { 1: 1.5, 2: 3.3, 3: 5.4, 4: 7.9, 5: 10.7, 6: 13.8 };
+const RULES = { rainCodeMin: 51, fogCodes: [45, 48], precipProbMax: 50, cautionRatio: 0.8, lowVisibility: 1000, coldTemp: 5, hotTemp: 35 };
+const NOMINATIM_EMAIL = ''; // 選填：公開上線後建議填入聯絡信箱（Nominatim 使用政策）
+const NOMINATIM_MAX_STAGES = 4; // 每次搜尋最多呼叫 Nominatim 幾次（全站總量須 ≤ 每秒 1 次）
+const DEFAULT_CENTER = [23.7, 120.95], DEFAULT_ZOOM = 7;
+const FAV_ICONS = ['📍', '🏠', '🌄', '⛰️', '🏞️', '🏖️', '🌊', '🌉', '🏙️', '🌾', '🌳', '⛩️', '🎯', '🛸'];
+const FAV_MAX = 15;
+const WMO = {
+  0: ['☀️', '晴朗'], 1: ['🌤️', '大致晴朗'], 2: ['⛅', '局部多雲'], 3: ['☁️', '陰天'], 45: ['🌫️', '有霧'], 48: ['🌫️', '霧凇'],
+  51: ['🌦️', '小毛毛雨'], 53: ['🌦️', '毛毛雨'], 55: ['🌧️', '濃毛毛雨'], 56: ['🌧️', '凍毛毛雨'], 57: ['🌧️', '強凍毛毛雨'],
+  61: ['🌦️', '小雨'], 63: ['🌧️', '中雨'], 65: ['🌧️', '大雨'], 66: ['🌧️', '凍雨'], 67: ['🌧️', '強凍雨'],
+  71: ['🌨️', '小雪'], 73: ['🌨️', '中雪'], 75: ['❄️', '大雪'], 77: ['🌨️', '雪粒'],
+  80: ['🌦️', '短暫陣雨'], 81: ['🌧️', '陣雨'], 82: ['⛈️', '強陣雨'], 85: ['🌨️', '陣雪'], 86: ['❄️', '強陣雪'],
+  95: ['⛈️', '雷雨'], 96: ['⛈️', '雷雨夾冰雹'], 99: ['⛈️', '強雷雨夾冰雹']
+};
+const STATUS_TEXT = { green: '適合飛行', yellow: '謹慎飛行', red: '不建議起飛' };
+const STATUS_SHORT = { green: '適合', yellow: '謹慎', red: '不建議' };
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+/* 台灣機場（座標為約略值，只用於距離警示，不代表官方禁航範圍） */
+const AIRPORTS = [
+  ['RCTP', '桃園國際機場', 25.0777, 121.2328, '民用'], ['RCSS', '臺北松山機場', 25.0694, 121.5525, '民用'],
+  ['RCMQ', '臺中清泉崗機場', 24.2647, 120.6206, '軍民合用'], ['RCKH', '高雄國際機場', 22.5771, 120.3500, '民用'],
+  ['RCNN', '臺南機場', 22.9504, 120.2057, '軍民合用'], ['RCKU', '嘉義機場', 23.4618, 120.3928, '軍民合用'],
+  ['RCYU', '花蓮機場', 24.0231, 121.6178, '軍民合用'], ['RCFN', '臺東豐年機場', 22.7550, 121.1018, '民用'],
+  ['RCQC', '澎湖馬公機場', 23.5687, 119.6282, '軍民合用'], ['RCBS', '金門尚義機場', 24.4279, 118.3592, '民用'],
+  ['RCFG', '馬祖南竿機場', 26.1598, 119.9582, '民用'], ['RCMT', '馬祖北竿機場', 26.2242, 120.0028, '民用'],
+  ['RCKW', '恆春機場', 22.0410, 120.7300, '民用'], ['RCLY', '蘭嶼機場', 22.0270, 121.5350, '民用'],
+  ['RCGI', '綠島機場', 22.6739, 121.4661, '民用'], ['RCCM', '七美機場', 23.2131, 119.4178, '民用'],
+  ['RCWA', '望安機場', 23.3673, 119.5028, '民用'], ['RCPO', '新竹空軍基地', 24.8180, 120.9390, '軍用'],
+  ['RCSQ', '屏東北機場', 22.7002, 120.4822, '軍用'], ['RCDC', '屏東南機場', 22.6729, 120.4617, '軍用'],
+  ['RCAY', '岡山空軍基地', 22.7804, 120.2630, '軍用'], ['RCQS', '臺東志航基地', 22.7930, 121.1820, '軍用'],
+  ['RCDI', '龍潭陸航基地', 24.8550, 121.2370, '軍用']
+].map(([id, name, lat, lon, type]) => ({ id, name, lat, lon, type }));
+const AIRPORT_RED_KM = 5, AIRPORT_YELLOW_KM = 10;
+const CAA_URL = 'https://drone.caa.gov.tw/';
+
+/* ---------- 狀態 ---------- */
+const state = {
+  lat: null, lon: null, placeName: '',
+  hours: [], dates: [], nowIdx: 0, selectedIdx: null,
+  stationInfo: { status: 'idle' }, airspace: null, zones: null,
+  favs: [], favStatus: {}, favRaw: null, recent: [], infoTab: 'data',
+  settings: { level: 5, buffer: 1, alt: 80, night: true },
+  weatherAbort: null, reverseAbort: null
+};
+
+/* ---------- DOM／工具 ---------- */
+const $ = (id) => document.getElementById(id);
+const els = {
+  searchForm: $('searchForm'), searchInput: $('searchInput'), results: $('searchResults'),
+  gpsBtn: $('gpsBtn'), locName: $('locName'), locCoord: $('locCoord'), starBtn: $('starBtn'),
+  levelSel: $('levelSel'), bufferSel: $('bufferSel'), altSeg: $('altSeg'), nightChk: $('nightChk'),
+  summary: $('summaryCard'), infoBody: $('infoBody'), dayTabs: $('dayTabs'), strip: $('strip'), favChips: $('favChips'), toast: $('toast')
+};
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function fmt(v, d = 1) { return (v == null || isNaN(v)) ? '—' : Number(v).toFixed(d); }
+let toastTimer = null;
+function toast(msg, ms = 2800) { els.toast.textContent = msg; els.toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => els.toast.classList.remove('show'), ms); }
+function saveLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+function loadLS(k) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const r = d => d * Math.PI / 180;
+  const a = Math.sin(r(lat2 - lat1) / 2) ** 2 + Math.cos(r(lat1)) * Math.cos(r(lat2)) * Math.sin(r(lon2 - lon1) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(a));
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+function netErrMsg(err) { return err && err.name === 'TypeError' ? '無法連線（網路中斷，或目前開啟的環境封鎖了外部連線）' : ((err && err.message) || '未知錯誤'); }
+async function copyText(t, okMsg) {
+  try { await navigator.clipboard.writeText(t); toast(okMsg || '已複製'); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (_) { /* 忽略 */ }
+    ta.remove(); toast(ok ? (okMsg || '已複製') : '請手動複製：' + t, 4000);
+  }
+}
+function inTaiwan(lat, lon) { return lat >= 21.7 && lat <= 26.6 && lon >= 118.0 && lon <= 122.5; }
+
+/* 作者信箱（以程式組合，降低被爬蟲收集的機會） */
+(function setupMail() {
+  const addr = `${AUTHOR.user}@${AUTHOR.domain}`;
+  const href = `mailto:${addr}?subject=${encodeURIComponent('空拍機適飛評估 意見回饋')}`;
+  $('mailLink').href = href; $('mailLink2').href = href; $('mailText').textContent = addr;
+})();
+
+/* =========================================================================
+ *  安全門檻與設定
+ * ========================================================================= */
+function getLimit() { const { level, buffer } = state.settings, lvl = Math.max(1, level - buffer); return { level, buffer, lvl, ms: BEAUFORT_MAX[lvl] }; }
+function renderSettings() {
+  const s = state.settings, lim = getLimit();
+  els.levelSel.value = String(s.level); els.bufferSel.value = String(s.buffer); els.nightChk.checked = !!s.night;
+  els.altSeg.querySelectorAll('button').forEach(b => b.classList.toggle('active', Number(b.dataset.alt) === s.alt));
+  $('limitVal').textContent = lim.ms.toFixed(1); $('limitVal2').textContent = lim.ms.toFixed(1); $('altLabel').textContent = `${s.alt}m`;
+  $('limitDesc').textContent = `機型 ${lim.level} 級${s.buffer ? ` − ${s.buffer} 級` : ''} → 以 ${lim.lvl} 級上限評估`;
+}
+function onSettingsChange() {
+  saveLS('dwc_settings', state.settings); renderSettings();
+  if (state.hours.length) { evaluateAll(); renderSummary(); renderTimeline(true); }
+  if (state.favRaw) applyFavRaw();
+}
+els.levelSel.addEventListener('change', () => { state.settings.level = Number(els.levelSel.value); onSettingsChange(); });
+els.bufferSel.addEventListener('change', () => { state.settings.buffer = Number(els.bufferSel.value); onSettingsChange(); });
+els.nightChk.addEventListener('change', () => { state.settings.night = els.nightChk.checked; onSettingsChange(); });
+els.altSeg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; state.settings.alt = Number(b.dataset.alt); onSettingsChange(); });
+
+/* =========================================================================
+ *  適飛判斷
+ * ========================================================================= */
+function altWind(h, alt) { return alt === 10 ? h.w10 : alt === 80 ? h.w80 : h.w120; }
+function hourIcon(h, flags, status) {
+  const c = h.code;
+  if (c >= 95) return ['⛈️', '雷雨'];
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return ['🌨️', '降雪'];
+  if (c >= RULES.rainCodeMin) return ['🌧️', '降雨'];
+  if (h.pp >= RULES.precipProbMax) return ['☔', '降雨機率高'];
+  if (RULES.fogCodes.includes(c) || (h.vis != null && h.vis < RULES.lowVisibility)) return ['🌫️', '霧／能見度低'];
+  if (flags.wind) return ['💨', '強風'];
+  if (flags.night) return ['🌙', '夜間'];
+  if (status === 'yellow' && flags.windCaution) return ['🍃', '風偏大'];
+  if (h.temp != null && h.temp < RULES.coldTemp) return ['🥶', '低溫'];
+  if (h.temp != null && h.temp > RULES.hotTemp) return ['🥵', '高溫'];
+  return WMO[c] || ['❔', '未知'];
+}
+function evaluateHour(h) {
+  const s = state.settings, limit = getLimit().ms, alt = s.alt, wAlt = altWind(h, alt), g10 = h.g10;
+  const vals = [g10, wAlt].filter(v => v != null && !isNaN(v));
+  const crit = vals.length ? Math.max(...vals) : null;
+  const critSource = crit == null ? '—' : (g10 != null && g10 >= (wAlt ?? -1)) ? '10m 陣風' : `${alt}m 風速`;
+  const reasons = [], notes = [], flags = { wind: false, wx: false, night: false, windCaution: false }, c = h.code;
+  if (c != null && c >= RULES.rainCodeMin) { reasons.push(c >= 95 ? '雷雨' : ((c >= 71 && c <= 77) || c === 85 || c === 86) ? '降雪' : '降雨中'); flags.wx = true; }
+  if (c != null && RULES.fogCodes.includes(c)) { reasons.push('起霧'); flags.wx = true; }
+  if (h.pp != null && h.pp >= RULES.precipProbMax) { reasons.push(`降雨機率 ${h.pp}%`); flags.wx = true; }
+  if (crit != null && crit > limit) {
+    flags.wind = true;
+    if (g10 != null && g10 > limit) reasons.push(`陣風超標 ${fmt(g10)}`);
+    if (wAlt != null && wAlt > limit) reasons.push(alt === 10 ? `地面風超標 ${fmt(wAlt)}` : `${alt}m 高空風強 ${fmt(wAlt)}`);
+  }
+  if (s.night && h.isDay === 0) { reasons.push('夜間禁飛'); flags.night = true; }
+  let status = 'green';
+  if (reasons.length) status = 'red';
+  else {
+    if (crit != null && crit >= limit * RULES.cautionRatio) { status = 'yellow'; flags.windCaution = true; reasons.push(`風速達上限 ${Math.round(crit / limit * 100)}%`); }
+    if (h.vis != null && h.vis < RULES.lowVisibility) { status = 'yellow'; reasons.push(`能見度 ${fmt(h.vis / 1000)} km`); }
+    if (h.temp != null && h.temp < RULES.coldTemp) { status = 'yellow'; reasons.push(`低溫 ${fmt(h.temp, 0)}°C 電池續航下降`); }
+    if (h.temp != null && h.temp > RULES.hotTemp) { status = 'yellow'; reasons.push(`高溫 ${fmt(h.temp, 0)}°C 注意過熱`); }
+  }
+  if (wAlt == null) notes.push(`${alt}m 風速無資料，僅以陣風評估`);
+  const [icon, iconText] = hourIcon(h, flags, status);
+  const look = status !== 'red' ? status : flags.wind ? 'red' : flags.wx ? 'wx' : 'night';
+  return { status, look, crit, critSource, wAlt, limit, ratio: crit != null ? crit / limit : null, reasons, notes, flags, icon, iconText };
+}
+function evaluateAll() { state.hours.forEach(h => { h.ev = evaluateHour(h); }); }
+
+/* =========================================================================
+ *  Open-Meteo 預報
+ * ========================================================================= */
+const HOURLY_FIELDS = ['wind_speed_10m', 'wind_gusts_10m', 'wind_speed_80m', 'wind_speed_120m', 'precipitation_probability', 'weather_code', 'visibility', 'temperature_2m', 'is_day'];
+function omUrl(lats, lons, days) {
+  return 'https://api.open-meteo.com/v1/forecast?' + new URLSearchParams({ latitude: lats, longitude: lons, hourly: HOURLY_FIELDS.join(','), wind_speed_unit: 'ms', timezone: 'auto', forecast_days: String(days) });
+}
+async function fetchWeather(lat, lon) {
+  if (state.weatherAbort) state.weatherAbort.abort();
+  const ctrl = new AbortController(); state.weatherAbort = ctrl;
+  const res = await fetch(omUrl(lat.toFixed(4), lon.toFixed(4), 7), { signal: ctrl.signal });
+  if (!res.ok) throw new Error(`Open-Meteo 回應錯誤（${res.status}）`);
+  const data = await res.json();
+  if (data.error) throw new Error(data.reason || 'Open-Meteo 回應錯誤');
+  return data;
+}
+function localNowHourStr(offsetSec) {
+  const d = new Date(Date.now() + offsetSec * 1000), p = n => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:00`;
+}
+function toHours(H) {
+  return H.time.map((t, i) => ({
+    i, time: t, date: t.slice(0, 10), hh: t.slice(11, 16), hour: Number(t.slice(11, 13)),
+    w10: H.wind_speed_10m?.[i], g10: H.wind_gusts_10m?.[i], w80: H.wind_speed_80m?.[i], w120: H.wind_speed_120m?.[i],
+    pp: H.precipitation_probability?.[i], code: H.weather_code?.[i], vis: H.visibility?.[i], temp: H.temperature_2m?.[i], isDay: H.is_day?.[i]
+  }));
+}
+function nowIndex(hours, offset) {
+  const nowStr = localNowHourStr(offset || 0);
+  let idx = hours.findIndex(h => h.time === nowStr);
+  if (idx < 0) idx = hours.findIndex(h => h.time > nowStr);
+  return idx < 0 ? 0 : idx;
+}
+async function loadAll(lat, lon) {
+  els.summary.className = 'card summary';
+  els.summary.innerHTML = '<div class="placeholder"><span class="spinner"></span>&nbsp; 正在取得 7 天預報…</div>';
+  state.stationInfo = { status: 'loading' }; drawStationOnMap(null);
+  const stationPromise = fetchLocalStationData(lat, lon)
+    .then(st => ({ status: st ? 'ok' : 'none', data: st }))
+    .catch(err => { console.warn('測站資料取得失敗：', err); return { status: 'error', msg: netErrMsg(err) }; });
+  try {
+    const data = await fetchWeather(lat, lon);
+    state.hours = toHours(data.hourly);
+    state.dates = [...new Set(state.hours.map(h => h.date))];
+    state.nowIdx = nowIndex(state.hours, data.utc_offset_seconds);
+    state.selectedIdx = state.nowIdx;
+    evaluateAll(); renderSummary(); renderTimeline(false);
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    console.error(err);
+    els.summary.innerHTML = `<div class="placeholder"><span class="ico">⚠️</span>天氣資料載入失敗：${esc(netErrMsg(err))}<br>
+      <button class="btn btn-ghost btn-sm" style="margin-top:10px" id="retryBtn">重新載入</button>
+      <button class="btn btn-ghost btn-sm" style="margin-top:10px" id="retryDiag">連線診斷</button></div>`;
+    $('retryBtn').onclick = () => loadAll(state.lat, state.lon);
+    $('retryDiag').onclick = () => { openModal('aboutModal'); runDiagnostics(); };
+    return;
+  }
+  const info = await stationPromise;
+  if (state.lat !== lat || state.lon !== lon) return;
+  state.stationInfo = info; drawStationOnMap(info.data); renderInfo();
+}
+
+/* =========================================================================
+ *  即時實測：IEM 機場測站 METAR（免註冊、免金鑰、開放 CORS）
+ *  ※ 若取得 CWA 授權碼，可在 fetchLocalStationData 改接 O-A0001-001 自動氣象站
+ * ========================================================================= */
+const IEM_BASE = 'https://mesonet.agron.iastate.edu';
+const STATION_MAX_KM = 60, STATION_MAX_AGE_MIN = 180, KT2MS = 0.514444;
+const networkCache = {};
+async function resolveIemNetwork(lat, lon) {
+  if (inTaiwan(lat, lon)) return 'TW__ASOS';
+  const key = `${lat.toFixed(1)},${lon.toFixed(1)}`;
+  if (networkCache[key]) return networkCache[key];
+  await sleep(1300);
+  const res = await fetch(nominatimUrl('reverse', { lat: lat.toFixed(3), lon: lon.toFixed(3), zoom: '5', addressdetails: '1' }));
+  if (!res.ok) return null;
+  const a = ((await res.json()) || {}).address || {}, cc = (a.country_code || '').toUpperCase();
+  if (!cc) return null;
+  let net;
+  if (cc === 'US') { const st = (a['ISO3166-2-lvl4'] || '').split('-')[1]; if (!st) return null; net = `${st}_ASOS`; }
+  else net = `${cc}__ASOS`;
+  return (networkCache[key] = net);
+}
+async function getNetworkStations(network) {
+  const lsKey = 'dwc_iem_' + network, cached = loadLS(lsKey);
+  if (cached && Date.now() - cached.t < 86400000 && Array.isArray(cached.list)) return cached.list;
+  const res = await fetch(`${IEM_BASE}/geojson/network.py?network=${encodeURIComponent(network)}`);
+  if (!res.ok) throw new Error(`測站清單取得失敗（${res.status}）`);
+  const gj = await res.json();
+  const list = (gj.features || []).filter(f => f.geometry && Array.isArray(f.geometry.coordinates))
+    .map(f => ({ id: f.id ?? f.properties?.sid, name: f.properties?.sname || f.id, lon: Number(f.geometry.coordinates[0]), lat: Number(f.geometry.coordinates[1]) }))
+    .filter(s => s.id && !isNaN(s.lat) && !isNaN(s.lon));
+  saveLS(lsKey, { t: Date.now(), list });
+  return list;
+}
+function parseMetarWind(raw) {
+  const m = raw && raw.match(/\b(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)\b/);
+  if (!m) return null;
+  const k = m[4] === 'MPS' ? 1 : KT2MS;
+  return { dir: m[1] === 'VRB' ? null : Number(m[1]), speed: Number(m[2]) * k, gust: m[3] ? Number(m[3]) * k : null };
+}
+function parseMetarTime(raw) {
+  const m = raw && raw.match(/\b(\d{2})(\d{2})(\d{2})Z\b/);
+  if (!m) return null;
+  const now = new Date();
+  let d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), +m[1], +m[2], +m[3]));
+  if (d - now > 86400000) d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, +m[1], +m[2], +m[3]));
+  return d;
+}
+function parseUtc(s) {
+  if (!s) return null;
+  const str = String(s).replace(' ', 'T'), d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(str) ? str : str + 'Z');
+  return isNaN(d) ? null : d;
+}
+function pickField(obj, patterns) {
+  for (const key of Object.keys(obj || {})) if (patterns.some(p => p.test(key))) { const v = obj[key]; if (v !== null && v !== '' && v !== 'M') return v; }
+  return null;
+}
+async function getLatestOb(stationId, network) {
+  let ob = null;
+  try {
+    const res = await fetch(`${IEM_BASE}/json/current.py?station=${encodeURIComponent(stationId)}&network=${encodeURIComponent(network)}`);
+    if (res.ok) {
+      const j = await res.json(), o = j.last_ob || j.data?.[0] || j;
+      const raw = pickField(o, [/^raw$/i, /^metar$/i]), w = parseMetarWind(raw);
+      const kt = v => (v == null || isNaN(Number(v))) ? null : Number(v) * KT2MS;
+      ob = { raw: raw || '', time: parseUtc(pickField(o, [/^utc_valid$/i, /^utc/i])) || parseMetarTime(raw),
+        speed: kt(pickField(o, [/^windspeed/i, /^sknt$/i])) ?? w?.speed ?? null,
+        gust: kt(pickField(o, [/^windgust/i, /^gust$/i])) ?? w?.gust ?? null,
+        dir: Number(pickField(o, [/^winddirection/i, /^drct$/i])) || w?.dir || null };
+      if (ob.speed == null && !ob.raw) ob = null;
+    }
+  } catch (e) { console.warn('current.py 失敗，改用備援', e); }
+  if (!ob) {
+    const res = await fetch(`${IEM_BASE}/cgi-bin/request/asos.py?station=${encodeURIComponent(stationId)}&data=metar&hours=3&tz=UTC&format=onlycomma`);
+    if (!res.ok) return null;
+    const lines = (await res.text()).trim().split('\n').filter(l => l && !/^station,/i.test(l) && !l.startsWith('#'));
+    const last = lines[lines.length - 1];
+    if (!last) return null;
+    const raw = last.split(',').slice(2).join(','), w = parseMetarWind(raw);
+    if (!w) return null;
+    ob = { raw, time: parseUtc(last.split(',')[1]) || parseMetarTime(raw), speed: w.speed, gust: w.gust, dir: w.dir };
+  }
+  return ob;
+}
+async function fetchLocalStationData(lat, lon) {
+  const network = await resolveIemNetwork(lat, lon);
+  if (!network) return null;
+  const nearby = (await getNetworkStations(network)).map(s => ({ ...s, distanceKm: haversineKm(lat, lon, s.lat, s.lon) }))
+    .filter(s => s.distanceKm <= STATION_MAX_KM).sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 3);
+  for (const s of nearby) {
+    const ob = await getLatestOb(s.id, network);
+    if (!ob) continue;
+    const ageMin = ob.time ? Math.round((Date.now() - ob.time.getTime()) / 60000) : null;
+    if (ageMin != null && ageMin > STATION_MAX_AGE_MIN) continue;
+    return { stationId: s.id, stationName: s.name, distanceKm: s.distanceKm, lat: s.lat, lon: s.lon, ageMin, windSpeed: ob.speed, gust: ob.gust, windDir: ob.dir, raw: ob.raw };
+  }
+  return null;
+}
+function dirText(deg) {
+  if (deg == null || isNaN(deg)) return '風向不定';
+  return ['北', '北北東', '東北', '東北東', '東', '東南東', '東南', '南南東', '南', '南南西', '西南', '西南西', '西', '西北西', '西北', '北北西'][Math.round(deg / 22.5) % 16] + '風';
+}
+
+/* =========================================================================
+ *  空域檢查：機場距離 ＋ 匯入圖資（GeoJSON／KML）
+ * ========================================================================= */
+function pointInRing(x, y, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+    if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+function pointInPolygon(lon, lat, rings) {
+  if (!rings?.length || !pointInRing(lon, lat, rings[0])) return false;
+  for (let k = 1; k < rings.length; k++) if (pointInRing(lon, lat, rings[k])) return false;
+  return true;
+}
+function featureContains(f, lon, lat) {
+  const g = f.geometry;
+  if (!g) return false;
+  if (g.type === 'Polygon') return pointInPolygon(lon, lat, g.coordinates);
+  if (g.type === 'MultiPolygon') return g.coordinates.some(c => pointInPolygon(lon, lat, c));
+  if (g.type === 'Point' && Number(f.properties?.radius) > 0) return haversineKm(lat, lon, g.coordinates[1], g.coordinates[0]) * 1000 <= Number(f.properties.radius);
+  return false;
+}
+function featureName(f, k) { const p = f.properties || {}; return p.name || p.Name || p.NAME || p['名稱'] || p.title || `區域 ${k + 1}`; }
+function checkAirspace(lat, lon) {
+  const near = AIRPORTS.map(a => ({ ...a, d: haversineKm(lat, lon, a.lat, a.lon) })).sort((a, b) => a.d - b.d)[0];
+  const zoneHits = [];
+  (state.zones?.features || []).forEach((f, k) => { if (featureContains(f, lon, lat)) zoneHits.push(featureName(f, k)); });
+  let level = 'info', title = '未偵測到已知限制', detail = '仍可能有地方政府公告區域、軍事或重要設施，請查詢官方圖資';
+  if (near && near.d <= AIRPORT_YELLOW_KM) { level = 'yellow'; title = `距${near.name} ${fmt(near.d)} km`; detail = '可能位於機場周邊限制範圍，請務必查詢官方圖資'; }
+  if (near && near.d <= AIRPORT_RED_KM) { level = 'red'; title = `距${near.name} ${fmt(near.d)} km`; detail = '極可能位於機場禁航範圍，未經核准不得飛行'; }
+  if (zoneHits.length) { level = 'red'; title = `位於匯入區域：${zoneHits[0]}${zoneHits.length > 1 ? ` 等 ${zoneHits.length} 處` : ''}`; detail = '依匯入圖資判斷為禁止或限制區域'; }
+  return { level, title, detail, zoneHits, zoneCount: state.zones?.features?.length || 0 };
+}
+function parseKmlCoords(t) { return t.trim().split(/\s+/).map(p => p.split(',').map(Number)).filter(a => a.length >= 2 && !isNaN(a[0]) && !isNaN(a[1])).map(a => [a[0], a[1]]); }
+function kmlToGeoJSON(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('KML 格式錯誤');
+  const feats = [];
+  Array.from(doc.getElementsByTagName('Placemark')).forEach(pm => {
+    const nameEl = pm.getElementsByTagName('name')[0], name = nameEl ? nameEl.textContent.trim() : '未命名區域';
+    Array.from(pm.getElementsByTagName('Polygon')).forEach(poly => {
+      const outer = poly.getElementsByTagName('outerBoundaryIs')[0], oc = outer && outer.getElementsByTagName('coordinates')[0];
+      if (!oc) return;
+      const rings = [parseKmlCoords(oc.textContent)];
+      Array.from(poly.getElementsByTagName('innerBoundaryIs')).forEach(ib => { const c = ib.getElementsByTagName('coordinates')[0]; if (c) rings.push(parseKmlCoords(c.textContent)); });
+      if (rings[0].length >= 3) feats.push({ type: 'Feature', properties: { name }, geometry: { type: 'Polygon', coordinates: rings } });
+    });
+  });
+  return { type: 'FeatureCollection', features: feats };
+}
+function normalizeGeoJSON(gj) {
+  let feats = gj.type === 'FeatureCollection' ? (gj.features || []) : gj.type === 'Feature' ? [gj] : gj.type ? [{ type: 'Feature', properties: {}, geometry: gj }] : [];
+  feats = feats.filter(f => f && f.geometry && (f.geometry.type === 'Polygon' || f.geometry.type === 'MultiPolygon' || (f.geometry.type === 'Point' && Number(f.properties?.radius) > 0)));
+  return { type: 'FeatureCollection', features: feats };
+}
+async function importZoneFile(file) {
+  try {
+    const text = await file.text();
+    const gj = /\.kml$/i.test(file.name) || text.trim().startsWith('<') ? kmlToGeoJSON(text) : normalizeGeoJSON(JSON.parse(text));
+    if (!gj.features.length) { toast('檔案中沒有可用的多邊形或圓形區域'); return; }
+    state.zones = { type: 'FeatureCollection', features: [...(state.zones?.features || []), ...gj.features] };
+    const saved = saveLS('dwc_zones', state.zones);
+    drawZones(true); updateAirspace();
+    toast(`已匯入 ${gj.features.length} 筆區域${saved ? '' : '（檔案較大，僅本次有效）'}`);
+  } catch (e) { console.error(e); toast('匯入失敗：' + (e.message || '格式錯誤'), 4000); }
+}
+function updateAirspace() {
+  if (state.lat == null) return;
+  state.airspace = checkAirspace(state.lat, state.lon);
+  renderSummary(); renderInfo();
+}
+
+/* =========================================================================
+ *  畫面：結論卡
+ * ========================================================================= */
+function dayLabel(date) {
+  const idx = state.dates.indexOf(date), d = new Date(date + 'T00:00:00');
+  return { short: idx === 0 ? '今天' : idx === 1 ? '明天' : `週${WEEK[d.getDay()]}`, md: `${d.getMonth() + 1}/${d.getDate()}` };
+}
+function valClass(v, limit) { return (v == null || isNaN(v)) ? '' : v > limit ? 'v-red' : v >= limit * RULES.cautionRatio ? 'v-yellow' : ''; }
+function cellClass(v, limit) { return (v == null || isNaN(v)) ? '' : v > limit ? 'c-red' : v >= limit * RULES.cautionRatio ? 'c-yellow' : ''; }
+function windowInfo() {
+  const hs = state.hours, start = state.nowIdx;
+  if (!hs.length) return '';
+  const label = h => `${dayLabel(h.date).short} ${h.hh}`;
+  if (hs[start].ev.status === 'green') {
+    let j = start;
+    while (j + 1 < hs.length && hs[j + 1].ev.status === 'green') j++;
+    return `✅ 連續適飛至 ${label(hs[j])}（約 ${j - start + 1} 小時）`;
+  }
+  const next = hs.slice(start + 1).find(h => h.ev.status === 'green');
+  return next ? `🕒 下一個適飛時段：${label(next)}` : '⛔ 7 天內沒有適飛時段';
+}
+const AIR_ICON = { red: '⛔', yellow: '⚠️', info: 'ℹ️' };
+function renderSummary() {
+  if (!state.hours.length) { renderInfo(); return; }
+  const h = state.hours[state.selectedIdx ?? state.nowIdx], ev = h.ev, limit = ev.limit;
+  const isNow = h.i === state.nowIdx, dl = dayLabel(h.date), wxText = (WMO[h.code] || ['', '未知'])[1];
+  const scaleMax = limit * 1.5, pos = ev.crit != null ? Math.min(ev.crit / scaleMax, 1) * 100 : 0;
+  const a = state.airspace;
+  const airChip = a && a.level !== 'info' ? `<button class="air-chip a-${a.level}" id="airChip" title="${esc(a.title)}">${AIR_ICON[a.level]} 空域${a.level === 'red' ? '受限' : '留意'}</button>` : '';
+  els.summary.className = `card summary s-${ev.status}`;
+  els.summary.innerHTML = `<div class="sum-in">
+    <div class="sum-top"><span class="emo" title="${esc(ev.iconText)}">${ev.icon}</span>
+      <div><h3>${STATUS_TEXT[ev.status]}</h3>
+        <p class="when">${isNow ? '現在' : '選定'}・${dl.short} ${dl.md} ${h.hh}・${esc(wxText)}${isNow ? '' : '<button type="button" id="backNowBtn">回到現在</button>'}</p></div>
+      ${airChip}</div>
+    <p class="sum-reasons">${ev.reasons.length ? ev.reasons.map(esc).join('・') : '風速與天氣條件良好'}</p>
+    <div class="meter">
+      <div class="meter-nums"><b class="${valClass(ev.crit, limit)}">${fmt(ev.crit)}</b><span class="lim">/ ${limit.toFixed(1)} m/s</span><small>關鍵風速（${esc(ev.critSource)}）／安全上限</small></div>
+      <div class="gauge"><div class="needle" style="left:${pos}%"></div></div>
+      <div class="gauge-scale"><span style="left:0;transform:none">0</span><span style="left:53.3%">80%</span><span style="left:66.7%">上限</span><span style="right:0;transform:none">${scaleMax.toFixed(1)}</span></div>
+    </div>
+    <p class="sum-next">${windowInfo()}</p></div>`;
+  const back = $('backNowBtn'); if (back) back.onclick = () => selectHour(state.nowIdx, true);
+  const chip = $('airChip'); if (chip) chip.onclick = () => { setInfoTab('air'); document.querySelector('.info').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  renderInfo();
+}
+
+/* =========================================================================
+ *  畫面：資訊分頁（數據／空域／實測）
+ * ========================================================================= */
+function setInfoTab(t) { state.infoTab = t; saveLS('dwc_tab', t); renderInfo(); }
+document.querySelector('.info-tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) setInfoTab(b.dataset.tab); });
+function renderInfo() {
+  document.querySelectorAll('.info-tabs button').forEach(b => { const on = b.dataset.tab === state.infoTab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  const a = state.airspace;
+  $('airDot').style.background = a && a.level === 'red' ? 'var(--red)' : a && a.level === 'yellow' ? 'var(--yellow)' : 'transparent';
+  if (state.lat == null) { els.infoBody.innerHTML = '<div class="muted">選擇地點後顯示</div>'; return; }
+  if (state.infoTab === 'air') return renderAirTab();
+  if (state.infoTab === 'obs') return renderObsTab();
+  renderDataTab();
+}
+function renderDataTab() {
+  if (!state.hours.length) { els.infoBody.innerHTML = '<div class="muted"><span class="spinner"></span> 載入中…</div>'; return; }
+  const h = state.hours[state.selectedIdx ?? state.nowIdx], ev = h.ev, alt = state.settings.alt, limit = ev.limit;
+  const critKey = ev.critSource === '10m 陣風' ? 'g10' : 'alt';
+  const cell = (label, val, cls = '') => `<div class="${cls}"><label>${label}</label><b>${val}</b></div>`;
+  els.infoBody.innerHTML = `<div class="grid-m">
+      ${cell('10m 地面風', fmt(h.w10), cellClass(h.w10, limit))}
+      ${cell('10m 陣風', fmt(h.g10), `${cellClass(h.g10, limit)} ${critKey === 'g10' ? 'is-crit' : ''}`)}
+      ${cell('80m 風速', fmt(h.w80), `${alt === 80 ? cellClass(h.w80, limit) : ''} ${critKey === 'alt' && alt === 80 ? 'is-crit' : ''}`)}
+      ${cell('120m 風速', fmt(h.w120), `${alt === 120 ? cellClass(h.w120, limit) : ''} ${critKey === 'alt' && alt === 120 ? 'is-crit' : ''}`)}
+      ${cell('降雨機率', `${h.pp ?? '—'}%`, h.pp >= RULES.precipProbMax ? 'c-red' : '')}
+      ${cell('能見度', h.vis != null ? fmt(h.vis / 1000) + ' km' : '—', h.vis != null && h.vis < RULES.lowVisibility ? 'c-yellow' : '')}
+      ${cell('氣溫', h.temp != null ? fmt(h.temp, 0) + '°C' : '—', h.temp != null && (h.temp < RULES.coldTemp || h.temp > RULES.hotTemp) ? 'c-yellow' : '')}
+      ${cell('日照', h.isDay === 0 ? '🌙 夜間' : '☀️ 白天', h.isDay === 0 && state.settings.night ? 'c-red' : '')}
+    </div>
+    <p class="note">風速單位 m/s・藍框為關鍵風速來源${ev.notes.length ? '・' + ev.notes.map(esc).join('・') : ''}</p>`;
+}
+function renderAirTab() {
+  const a = state.airspace || checkAirspace(state.lat, state.lon);
+  els.infoBody.innerHTML = `
+    <div class="air-status a-${a.level}">${AIR_ICON[a.level]} ${esc(a.title)}<small>${esc(a.detail)}</small></div>
+    <div class="air-zone">${a.zoneCount ? `匯入圖資 ${a.zoneCount} 筆：${a.zoneHits.length ? '<span class="v-red">位於範圍內</span>' : '未位於任何範圍'}` : '機場警示圈只是距離提示；可匯入 GeoJSON／KML 禁限航區圖資自動比對'}</div>
+    <div class="btn-row">
+      <a class="btn btn-primary btn-sm" href="${CAA_URL}" target="_blank" rel="noopener">官方空域查詢 ↗</a>
+      <button class="btn btn-ghost btn-sm" type="button" id="copyCoordBtn">複製座標</button>
+      <label class="btn btn-ghost btn-sm" style="cursor:pointer">匯入圖資<input type="file" id="zoneFile" accept=".geojson,.json,.kml" hidden></label>
+      ${a.zoneCount ? '<button class="btn btn-ghost btn-sm" type="button" id="clearZoneBtn">清除圖資</button>' : ''}
+    </div>`;
+  $('copyCoordBtn').onclick = () => copyText(`${state.lat.toFixed(6)}, ${state.lon.toFixed(6)}`, '已複製座標，可貼到官方系統查詢');
+  $('zoneFile').onchange = (e) => { const f = e.target.files[0]; if (f) importZoneFile(f); };
+  const clr = $('clearZoneBtn');
+  if (clr) clr.onclick = () => { state.zones = null; try { localStorage.removeItem('dwc_zones'); } catch (_) { /* 忽略 */ } drawZones(); updateAirspace(); toast('已清除匯入圖資'); };
+}
+function renderObsTab() {
+  const si = state.stationInfo || {}, limit = getLimit().ms;
+  if (si.status === 'loading') { els.infoBody.innerHTML = '<div class="muted"><span class="spinner"></span>&nbsp; 查詢附近機場測站…</div>'; return; }
+  if (si.status === 'none') { els.infoBody.innerHTML = `<div class="muted">${STATION_MAX_KM} km 內沒有可用的機場測站即時資料（目前只有機場測站，離機場遠的地點會查不到）。</div>`; return; }
+  if (si.status === 'error') { els.infoBody.innerHTML = `<div class="muted">測站資料暫時無法取得：${esc(si.msg || '')}</div>`; return; }
+  if (si.status !== 'ok' || !si.data) { els.infoBody.innerHTML = '<div class="muted">尚無資料</div>'; return; }
+  const st = si.data, fc = state.hours[state.nowIdx];
+  const age = st.ageMin == null ? '' : st.ageMin < 60 ? `${st.ageMin} 分前` : `${Math.floor(st.ageMin / 60)} 時 ${st.ageMin % 60} 分前`;
+  const obsMax = Math.max(st.windSpeed ?? 0, st.gust ?? 0), msgs = [];
+  if (obsMax > limit) msgs.push(`<p class="msg red">⛔ 實測已超過安全上限 ${limit.toFixed(1)} m/s</p>`);
+  else if (obsMax >= limit * RULES.cautionRatio) msgs.push('<p class="msg yellow">⚠️ 實測接近安全上限</p>');
+  if (fc && st.gust != null && fc.g10 != null && st.gust > fc.g10 * 1.2) msgs.push('<p class="msg yellow">⚠️ 實測陣風高於預報，預報可能低估</p>');
+  if (st.distanceKm > 25) msgs.push(`<p class="msg muted">ℹ️ 距離 ${fmt(st.distanceKm)} km，地形不同差異可能大</p>`);
+  els.infoBody.innerHTML = `<div class="st-head"><b>${esc(st.stationName)}</b>（${esc(st.stationId)}）<span>${fmt(st.distanceKm)} km・${age}</span></div>
+    <div class="grid-3">
+      <div><label>平均風</label><b class="${valClass(st.windSpeed, limit)}">${fmt(st.windSpeed)}</b><small>預報 ${fmt(fc?.w10)}</small></div>
+      <div><label>陣風</label>${st.gust != null ? `<b class="${valClass(st.gust, limit)}">${fmt(st.gust)}</b>` : '<b style="font-size:13px">無報告</b>'}<small>預報 ${fmt(fc?.g10)}</small></div>
+      <div><label>風向</label><b style="font-size:14px">${dirText(st.windDir)}</b><small>${st.windDir != null ? st.windDir + '°' : ''}</small></div>
+    </div>${msgs.join('')}
+    ${st.raw ? `<details class="raw"><summary>原始 METAR</summary><code>${esc(st.raw)}</code></details>` : ''}`;
+}
+
+/* =========================================================================
+ *  畫面：7 天時間軸
+ * ========================================================================= */
+function dayIcon(hrs) {
+  const day = hrs.filter(h => h.isDay !== 0), pool = day.length ? day : hrs;
+  if (pool.some(h => h.code >= 95)) return '⛈️';
+  if (pool.filter(h => h.code >= RULES.rainCodeMin || h.pp >= RULES.precipProbMax).length >= 3) return '🌧️';
+  if (pool.filter(h => h.ev.flags.wind).length >= Math.max(3, pool.length / 2)) return '💨';
+  if (pool.filter(h => RULES.fogCodes.includes(h.code)).length >= 2) return '🌫️';
+  const cnt = {};
+  pool.forEach(h => { const ic = (WMO[h.code] || ['❔'])[0]; cnt[ic] = (cnt[ic] || 0) + 1; });
+  return Object.entries(cnt).sort((a, b) => b[1] - a[1])[0]?.[0] || '❔';
+}
+function renderDayTabs() {
+  els.dayTabs.innerHTML = state.dates.map((date, k) => {
+    const dl = dayLabel(date), all = state.hours.filter(h => h.date === date), fut = all.filter(h => k !== 0 || h.i >= state.nowIdx);
+    const good = fut.filter(h => h.ev.status === 'green').length, maxW = Math.max(0, ...fut.map(h => h.ev.crit ?? 0));
+    const mini = Array.from({ length: 24 }, (_, hr) => {
+      const h = all.find(x => x.hour === hr);
+      return (!h || h.i < state.nowIdx) ? '<span></span>' : `<span class="s-${h.ev.look === 'night' ? 'night' : h.ev.status}"></span>`;
+    }).join('');
+    return `<button class="tab" type="button" role="tab" data-date="${date}" title="${dl.md}：適飛 ${good} 小時，最大關鍵風速 ${fmt(maxW)} m/s">
+      <div class="t1">${dl.short}<small>${dl.md}</small><span class="ic">${dayIcon(fut.length ? fut : all)}</span></div>
+      <div class="t2 ${good ? 'v-green' : 'v-red'}">適飛 ${good}h</div><div class="mini">${mini}</div></button>`;
+  }).join('');
+}
+function hourCard(h) {
+  const ev = h.ev, lim = ev.limit;
+  return `<div class="hc s-${ev.look}${h.i === state.selectedIdx ? ' sel' : ''}${h.i === state.nowIdx ? ' now' : ''}" data-idx="${h.i}" tabindex="0" role="button"
+      aria-label="${esc(dayLabel(h.date).short + ' ' + h.hh + ' ' + STATUS_SHORT[ev.status])}" title="${esc(ev.reasons.join('、') || '條件良好')}">
+    <div class="hc-time">${h.hh}</div><div class="hc-icon">${ev.icon}</div>
+    <div class="hc-tag">${ev.look === 'night' ? '夜間' : STATUS_SHORT[ev.status]}</div>
+    <div class="hc-wind"><b class="${valClass(ev.crit, lim)}">${fmt(ev.crit)}</b></div>
+    <div class="hc-sub">陣風 <span class="${valClass(h.g10, lim)}">${fmt(h.g10)}</span></div>
+    <div class="hc-sub"><span class="${h.pp >= RULES.precipProbMax ? 'v-red' : ''}">☔${h.pp ?? '—'}%</span></div>
+  </div>`;
+}
+function renderTimeline(keepScroll) {
+  if (!state.hours.length) return;
+  const prev = els.strip.scrollLeft;
+  let html = '', cur = null;
+  state.hours.slice(state.nowIdx).forEach(h => {
+    if (h.date !== cur) { cur = h.date; const dl = dayLabel(h.date); html += `<div class="day-sep" data-date="${h.date}">${dl.short}<small>${dl.md}</small></div>`; }
+    html += hourCard(h);
+  });
+  els.strip.innerHTML = html;
+  renderDayTabs();
+  els.strip.style.scrollBehavior = 'auto'; els.strip.scrollLeft = keepScroll ? prev : 0; els.strip.style.scrollBehavior = '';
+  syncActiveTab();
+}
+function scrollToDate(date) { const sep = els.strip.querySelector(`.day-sep[data-date="${date}"]`); if (sep) els.strip.scrollTo({ left: sep.offsetLeft - 2, behavior: 'smooth' }); }
+function scrollToHour(idx) {
+  const card = els.strip.querySelector(`.hc[data-idx="${idx}"]`); if (!card) return;
+  const s = els.strip;
+  if (card.offsetLeft < s.scrollLeft || card.offsetLeft + card.offsetWidth > s.scrollLeft + s.clientWidth) s.scrollTo({ left: card.offsetLeft - s.clientWidth / 3, behavior: 'smooth' });
+}
+let syncRaf = 0;
+function syncActiveTab() {
+  cancelAnimationFrame(syncRaf);
+  syncRaf = requestAnimationFrame(() => {
+    const x = els.strip.scrollLeft + 60;
+    let active = state.dates[0];
+    els.strip.querySelectorAll('.day-sep').forEach(sep => { if (sep.offsetLeft <= x) active = sep.dataset.date; });
+    els.dayTabs.querySelectorAll('.tab').forEach(t => {
+      const on = t.dataset.date === active;
+      t.classList.toggle('active', on); t.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) { const tb = els.dayTabs; if (t.offsetLeft < tb.scrollLeft || t.offsetLeft + t.offsetWidth > tb.scrollLeft + tb.clientWidth) tb.scrollLeft = t.offsetLeft - 20; }
+    });
+  });
+}
+function selectHour(idx, scroll) {
+  state.selectedIdx = idx;
+  els.strip.querySelectorAll('.hc.sel').forEach(c => c.classList.remove('sel'));
+  const card = els.strip.querySelector(`.hc[data-idx="${idx}"]`); if (card) card.classList.add('sel');
+  renderSummary();
+  if (scroll) scrollToHour(idx);
+}
+els.strip.addEventListener('scroll', syncActiveTab, { passive: true });
+els.strip.addEventListener('click', (e) => {
+  const c = e.target.closest('.hc'); if (!c) return;
+  selectHour(Number(c.dataset.idx), false);
+  if (window.innerWidth < 1100) els.summary.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+els.strip.addEventListener('keydown', (e) => {
+  const c = e.target.closest('.hc'); if (!c) return;
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectHour(Number(c.dataset.idx), false); }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    e.preventDefault();
+    const fwd = e.key === 'ArrowRight';
+    let n = fwd ? c.nextElementSibling : c.previousElementSibling;
+    if (n && !n.classList.contains('hc')) n = fwd ? n.nextElementSibling : n.previousElementSibling;
+    if (n && n.classList.contains('hc')) { n.focus(); selectHour(Number(n.dataset.idx), true); }
+  }
+});
+els.strip.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { els.strip.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
+els.dayTabs.addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t) scrollToDate(t.dataset.date); });
+$('stripPrev').addEventListener('click', () => els.strip.scrollBy({ left: -els.strip.clientWidth * 0.85, behavior: 'smooth' }));
+$('stripNext').addEventListener('click', () => els.strip.scrollBy({ left: els.strip.clientWidth * 0.85, behavior: 'smooth' }));
+
+/* =========================================================================
+ *  地圖：國土測繪中心（台灣，本機開啟也能顯示）＋ OpenStreetMap（需以網址開啟）
+ * ========================================================================= */
+const map = (typeof window.L !== 'undefined') ? L.map('map', { zoomControl: true }).setView(DEFAULT_CENTER, DEFAULT_ZOOM) : null;
+const NLSC_EMAP = '通用電子地圖（國土測繪中心）', NLSC_PHOTO = '正射影像（國土測繪中心）', OSM = 'OpenStreetMap';
+let baseLayers = {}, airportLayer = null, zoneLayer = null, favLayer = null, stationLayer = null, marker = null;
+if (map) {
+  const nlscOpt = { maxZoom: 19, maxNativeZoom: 18, attribution: '© <a href="https://maps.nlsc.gov.tw/" target="_blank">內政部國土測繪中心</a>' };
+  baseLayers = {
+    [NLSC_EMAP]: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', nlscOpt),
+    [NLSC_PHOTO]: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}', nlscOpt),
+    [OSM]: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' })
+  };
+  const saved = loadLS('dwc_base'), first = baseLayers[saved] ? saved : NLSC_EMAP;
+  baseLayers[first].addTo(map);
+  let anyTile = false, tileErr = 0;
+  baseLayers[first].on('tileload', () => { anyTile = true; });
+  baseLayers[first].on('tileerror', () => {
+    if (anyTile || first === OSM) return;
+    if (++tileErr === 6) { map.removeLayer(baseLayers[first]); baseLayers[OSM].addTo(map); toast('國土測繪中心底圖無法載入，已切換為 OpenStreetMap'); }
+  });
+  map.on('baselayerchange', (e) => saveLS('dwc_base', e.name));
+  airportLayer = L.layerGroup();
+  const aptIcon = L.divIcon({ className: '', html: '<div class="map-emoji">✈️</div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+  AIRPORTS.forEach(a => {
+    L.circle([a.lat, a.lon], { radius: AIRPORT_YELLOW_KM * 1000, color: '#f59e0b', weight: 1, dashArray: '4 6', fill: false, interactive: false }).addTo(airportLayer);
+    L.circle([a.lat, a.lon], { radius: AIRPORT_RED_KM * 1000, color: '#ef4444', weight: 1.5, fillColor: '#ef4444', fillOpacity: .12, interactive: false }).addTo(airportLayer);
+    L.marker([a.lat, a.lon], { icon: aptIcon }).bindTooltip(`${a.name}（${a.id}・${a.type}）<br>紅圈 ${AIRPORT_RED_KM} km／黃圈 ${AIRPORT_YELLOW_KM} km（參考）`).addTo(airportLayer);
+  });
+  airportLayer.addTo(map);
+  zoneLayer = L.layerGroup().addTo(map);
+  favLayer = L.layerGroup().addTo(map);
+  L.control.layers(baseLayers, { '✈️ 機場警示圈（參考）': airportLayer, '⛔ 匯入的禁限航區': zoneLayer, '⭐ 常用地點': favLayer }, { collapsed: true }).addTo(map);
+  L.control.scale({ imperial: false }).addTo(map);
+  map.on('click', (e) => setLocation(e.latlng.lat, e.latlng.lng, { keepView: true }));
+} else {
+  $('map').innerHTML = '<div class="map-fail">🗺️ 地圖套件無法載入<br><small>目前開啟的環境可能封鎖了外部連線，請按 ⓘ 執行連線診斷</small></div>';
+}
+function drawZones(fit) {
+  if (!map) return;
+  zoneLayer.clearLayers();
+  if (!state.zones?.features?.length) return;
+  const gl = L.geoJSON(state.zones, {
+    style: { color: '#ef4444', weight: 2, fillColor: '#ef4444', fillOpacity: .2 },
+    pointToLayer: (f, latlng) => L.circle(latlng, { radius: Number(f.properties.radius), color: '#ef4444', weight: 2, fillOpacity: .2 }),
+    onEachFeature: (f, layer) => layer.bindTooltip(esc(featureName(f, 0)))
+  }).addTo(zoneLayer);
+  if (fit) { try { map.fitBounds(gl.getBounds(), { maxZoom: 14, padding: [20, 20] }); } catch (_) { /* 忽略 */ } }
+}
+function drawFavs() {
+  if (!map) return;
+  favLayer.clearLayers();
+  state.favs.forEach(f => {
+    const ic = L.divIcon({ className: '', html: `<div class="map-emoji">${esc(f.icon)}</div>`, iconSize: [20, 20], iconAnchor: [10, 10] });
+    L.marker([f.lat, f.lon], { icon: ic, zIndexOffset: 500 }).bindTooltip(`⭐ ${esc(f.name)}`).on('click', () => goFav(f.id)).addTo(favLayer);
+  });
+}
+function drawStationOnMap(st) {
+  if (!map) return;
+  if (stationLayer) { map.removeLayer(stationLayer); stationLayer = null; }
+  if (!st || state.lat == null) return;
+  stationLayer = L.layerGroup([
+    L.polyline([[state.lat, state.lon], [st.lat, st.lon]], { color: '#38bdf8', weight: 2, dashArray: '6 6', opacity: .8, interactive: false }),
+    L.circleMarker([st.lat, st.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#38bdf8', fillOpacity: 1 }).bindTooltip(`📡 ${esc(st.stationName)}（${esc(st.stationId)}）`)
+  ]).addTo(map);
+}
+const pinIcon = map && L.divIcon({ className: '', html: '<div class="drone-pin"></div>', iconSize: [28, 28], iconAnchor: [14, 32] });
+function placeMarker(lat, lon) {
+  if (!map) return;
+  if (!marker) {
+    marker = L.marker([lat, lon], { icon: pinIcon, draggable: true, autoPan: true, zIndexOffset: 1000 }).addTo(map);
+    marker.on('dragend', () => { const p = marker.getLatLng(); setLocation(p.lat, p.lng, { keepView: true }); });
+  } else marker.setLatLng([lat, lon]);
+}
+
+/* =========================================================================
+ *  設定地點
+ * ========================================================================= */
+function setLocation(lat, lon, opt = {}) {
+  state.lat = lat; state.lon = lon;
+  placeMarker(lat, lon);
+  if (map) {
+    if (!opt.keepView) map.setView([lat, lon], opt.zoom || Math.max(map.getZoom(), 12));
+    else map.panTo([lat, lon]);
+    const nlsc = [NLSC_EMAP, NLSC_PHOTO].find(n => map.hasLayer(baseLayers[n]));
+    if (nlsc && !inTaiwan(lat, lon)) { map.removeLayer(baseLayers[nlsc]); baseLayers[OSM].addTo(map); toast('位置在台灣以外，已切換為 OpenStreetMap 底圖'); }
+  }
+  els.locCoord.textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  if (opt.name) { state.placeName = opt.name; els.locName.textContent = (opt.prefix || '') + opt.name; }
+  else { state.placeName = ''; els.locName.textContent = '查詢地名中…'; reverseGeocode(lat, lon); }
+  saveLS('dwc_location', { lat, lon, name: opt.name || '' });
+  try { history.replaceState(null, '', `#${lat.toFixed(5)},${lon.toFixed(5)}`); } catch (_) { /* 本機或沙盒環境可能不允許 */ }
+  state.hours = []; state.airspace = checkAirspace(lat, lon);
+  renderFavs(); renderInfo();
+  loadAll(lat, lon);
+}
+
+/* ---------- GPS ---------- */
+els.gpsBtn.addEventListener('click', () => {
+  if (!('geolocation' in navigator)) { toast('此瀏覽器不支援定位'); return; }
+  els.gpsBtn.disabled = true; els.gpsBtn.innerHTML = '<span class="spinner"></span>';
+  navigator.geolocation.getCurrentPosition(
+    (pos) => { resetGps(); setLocation(pos.coords.latitude, pos.coords.longitude, { zoom: 14 }); toast(`已定位（精度約 ${Math.round(pos.coords.accuracy)} m）`); },
+    (err) => { resetGps(); toast({ 1: '定位權限被拒絕，請在瀏覽器設定允許定位', 2: '無法取得位置，請確認 GPS 已開啟', 3: '定位逾時，請再試一次' }[err.code] || '定位失敗', 3500); },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 });
+});
+function resetGps() { els.gpsBtn.disabled = false; els.gpsBtn.textContent = '📡'; }
+
+/* ---------- 分享地點 ---------- */
+$('shareBtn').addEventListener('click', async () => {
+  if (state.lat == null) { toast('請先選擇地點'); return; }
+  const base = location.protocol.startsWith('http') ? location.href.split('#')[0] : '';
+  const coord = `${state.lat.toFixed(5)},${state.lon.toFixed(5)}`;
+  const url = base ? `${base}#${coord}` : '';
+  const text = `空拍機適飛評估：${state.placeName || coord}`;
+  if (url && navigator.share) { try { await navigator.share({ title: '空拍機適飛評估', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  if (url) copyText(url, '已複製分享連結，朋友打開就會看到這個地點');
+  else copyText(`${text}（座標 ${coord}）`, '已複製座標（網站上線後即可分享連結）');
+});
+
+/* =========================================================================
+ *  強化地址搜尋
+ *  1) 座標／Google 地圖網址／度分秒 → 直接定位
+ *  2) 台灣地址正規化：全形→半形、台→臺、3段→三段、去郵遞區號與樓層
+ *  3) 拆解地址，逐層退回：門牌 → 巷弄 → 路段 → 行政區（Nominatim 每次最多 4 次請求）
+ *  4) Photon 模糊比對＋邊打邊建議（Nominatim 使用政策禁止前端即時建議）
+ * ========================================================================= */
+const TW_CITY_RE = /^(臺北|新北|桃園|臺中|臺南|高雄|基隆|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|臺東|澎湖|金門|連江)(市|縣)?/;
+function toHalfWidth(s) { return s.replace(/[！-～]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/　/g, ' '); }
+function toChineseNum(n) {
+  n = Number(n); const d = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (n < 10) return d[n] || String(n);
+  if (n < 20) return '十' + d[n - 10];
+  if (n < 100) return d[Math.floor(n / 10)] + '十' + d[n % 10];
+  return String(n);
+}
+function normalizeTW(q) {
+  let s = toHalfWidth(q).trim();
+  s = s.replace(/^\d{3,6}(?=[㐀-鿿])/, '').replace(/^(中華民國|台灣|臺灣)(省)?/, '').replace(/台(北|中|南|東|西)/g, '臺$1');
+  s = s.replace(/(\d+)段/g, (m, n) => toChineseNum(n) + '段').replace(/\s+/g, '');
+  return s;
+}
+function parseTWAddress(s) {
+  const re = /^(?<city>[^\d]{2,3}?[縣市])?(?<dist>[^\d]{1,4}?[鄉鎮市區])?(?:[^\d]{1,4}?[村里])?(?:\d+鄰)?(?<road>[^\d]+?(?:路|街|大道)(?:[一二三四五六七八九十]+段)?)?(?<lane>\d+巷)?(?<alley>\d+弄)?(?<no>\d+(?:-\d+)?(?:之\d+)?號)?/;
+  const m = s.match(re);
+  if (!m || !m.groups || !m.groups.road) return null;
+  const g = m.groups;
+  return { city: g.city || '', dist: g.dist || '', road: g.road, lane: g.lane || '', alley: g.alley || '', no: g.no || '' };
+}
+function buildStages(raw) {
+  const norm = normalizeTW(raw), p = parseTWAddress(norm), stages = [];
+  const add = (q, level, label, tw) => { if (q && !stages.some(s => s.q === q)) stages.push({ q, level, label, tw }); };
+  const twHint = !!p || TW_CITY_RE.test(norm);
+  add(norm, p?.no ? 'house' : 'full', '完整地址', twHint);
+  if (p) {
+    const area = [p.dist, p.city].filter(Boolean).join(', '), street = p.road + p.lane + p.alley, tail = area ? ', ' + area : '';
+    if (p.no) add(`${p.no.replace('號', '')}, ${street}${tail}`, 'house', '門牌', true);
+    if (p.lane) add(`${street}${tail}`, 'lane', '巷弄', true);
+    add(`${p.road}${tail}`, 'road', '路段', true);
+    if (area) add(area, 'area', '行政區', true);
+  } else {
+    const m = norm.match(TW_CITY_RE);
+    if (m && norm.length - m[0].length >= 2) add(norm.slice(m[0].length), 'full', '地標', true);
+  }
+  return { norm, parsed: p, stages: stages.slice(0, NOMINATIM_MAX_STAGES) };
+}
+function parseCoordsInput(q) {
+  const s = toHalfWidth(q).trim();
+  if (/(maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(s)) return { short: true };
+  const ok = (a, b) => !isNaN(a) && !isNaN(b) && Math.abs(a) <= 90 && Math.abs(b) <= 180;
+  const pats = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /@(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /[?&](?:q|query|ll|center|destination|daddr)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i,
+    /^\(?\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*\)?$/];
+  for (const re of pats) {
+    const m = s.match(re);
+    if (m) {
+      let a = Number(m[1]), b = Number(m[2]);
+      if (inTaiwan(b, a)) [a, b] = [b, a];
+      if (ok(a, b)) return { lat: a, lon: b, label: `座標 ${a.toFixed(5)}, ${b.toFixed(5)}` };
+    }
+  }
+  const dms = s.match(/(\d+)°\s*(\d+)['′]\s*([\d.]+)["″]?\s*([NS])[\s,，]*(\d+)°\s*(\d+)['′]\s*([\d.]+)["″]?\s*([EW])/i);
+  if (dms) {
+    const lat = (+dms[1] + dms[2] / 60 + dms[3] / 3600) * (/S/i.test(dms[4]) ? -1 : 1);
+    const lon = (+dms[5] + dms[6] / 60 + dms[7] / 3600) * (/W/i.test(dms[8]) ? -1 : 1);
+    if (ok(lat, lon)) return { lat, lon, label: `座標 ${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+  }
+  return null;
+}
+function nominatimUrl(path, params) {
+  const p = new URLSearchParams({ format: 'jsonv2', 'accept-language': 'zh-TW,zh,en', ...params });
+  if (NOMINATIM_EMAIL) p.set('email', NOMINATIM_EMAIL);
+  return `https://nominatim.openstreetmap.org/${path}?${p}`;
+}
+function nomPrecision(it) {
+  const t = it.addresstype || it.type || '';
+  if (it.address?.house_number || ['building', 'house'].includes(t)) return 'house';
+  if (['road', 'residential', 'street', 'highway', 'pedestrian', 'service', 'tertiary', 'secondary', 'primary', 'trunk', 'unclassified'].includes(t)) return 'road';
+  if (['city', 'county', 'state', 'suburb', 'quarter', 'neighbourhood', 'town', 'village', 'city_district', 'district', 'municipality', 'administrative', 'hamlet'].includes(t)) return 'area';
+  return 'poi';
+}
+async function nominatimSearch(q, tw) {
+  const params = { q, limit: '6', addressdetails: '1' };
+  if (tw) params.countrycodes = 'tw';
+  const res = await fetch(nominatimUrl('search', params));
+  if (!res.ok) throw new Error(`Nominatim ${res.status}`);
+  return (await res.json()).map(it => ({ name: it.name || (it.display_name || '').split(',')[0], sub: it.display_name, lat: Number(it.lat), lon: Number(it.lon), prec: nomPrecision(it), src: 'OSM' }));
+}
+function photonPrecision(p) {
+  if (p.housenumber) return 'house';
+  if (p.type === 'street' || p.osm_key === 'highway') return 'road';
+  if (['city', 'district', 'county', 'state', 'locality', 'country'].includes(p.type) || p.osm_key === 'place' || p.osm_key === 'boundary') return 'area';
+  return 'poi';
+}
+async function photonSearch(q, limit = 8) {
+  const c = map ? map.getCenter() : { lat: 23.7, lng: 121 };
+  const res = await fetch('https://photon.komoot.io/api/?' + new URLSearchParams({ q, limit: String(limit), lat: c.lat.toFixed(3), lon: c.lng.toFixed(3) }));
+  if (!res.ok) throw new Error(`Photon ${res.status}`);
+  return ((await res.json()).features || []).map(f => {
+    const pr = f.properties || {};
+    const street = [pr.street, pr.housenumber ? pr.housenumber + (/號$/.test(pr.housenumber) ? '' : '號') : ''].filter(Boolean).join('');
+    const name = pr.name || street || pr.city || pr.county || '未命名';
+    const sub = [pr.name && street ? street : '', pr.district, pr.city, pr.county, pr.state, pr.country].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join('，');
+    return { name, sub, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], prec: photonPrecision(pr), src: 'Photon' };
+  });
+}
+function dedupe(list) {
+  const out = [];
+  list.forEach(r => { if (!out.some(o => haversineKm(o.lat, o.lon, r.lat, r.lon) < 0.08 && (o.name === r.name || o.prec === r.prec))) out.push(r); });
+  return out;
+}
+const PREC = { house: ['門牌', 'bd-house'], poi: ['地標', 'bd-poi'], road: ['路段', 'bd-road'], lane: ['巷弄', 'bd-road'], area: ['行政區', 'bd-area'] };
+const PREC_RANK = { house: 0, poi: 1, lane: 2, road: 3, area: 4 };
+let dropItems = [], activeItem = -1;
+function showDrop(html, items = []) { dropItems = items; activeItem = -1; els.results.innerHTML = html; els.results.classList.add('show'); }
+function hideDrop() { els.results.classList.remove('show'); dropItems = []; activeItem = -1; }
+function itemHtml(r, k) {
+  const [pt, pc] = PREC[r.prec] || PREC.poi;
+  return `<li class="item" role="option" data-k="${k}"><div>${esc(r.icon ? r.icon + ' ' : '')}${esc(r.name)}<span class="badge ${pc}">${pt}</span>${r.src ? `<span class="badge bd-src">${esc(r.src)}</span>` : ''}</div>${r.sub ? `<small>${esc(r.sub)}</small>` : ''}</li>`;
+}
+const GOOGLE_TIP = '<li class="tip">💡 Google 地圖找得到？在 Google 地圖上對地點<b>按右鍵（手機長按）</b>複製座標，或複製網址，貼到這裡就能精準定位。</li>';
+function showHome() {
+  const favs = state.favs.map(f => ({ name: f.name, sub: `${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}`, lat: f.lat, lon: f.lon, prec: 'poi', icon: f.icon, src: '常用', fav: f.id }));
+  const rec = state.recent.map(r => ({ ...r, src: '最近' })), items = [...favs, ...rec];
+  let html = '';
+  if (favs.length) html += '<li class="head">⭐ 常用地點</li>' + favs.map((r, k) => itemHtml(r, k)).join('');
+  if (rec.length) html += '<li class="head">🕘 最近搜尋</li>' + rec.map((r, k) => itemHtml(r, favs.length + k)).join('');
+  if (!items.length) html += '<li class="info">例如「陽明山擎天崗」「臺北市中山區民族東路三段」「25.0753, 121.5262」</li>';
+  showDrop(html + GOOGLE_TIP, items);
+}
+function chooseItem(r) {
+  hideDrop(); els.searchInput.blur();
+  if (r.fav) { goFav(r.fav); return; }
+  const prefix = r.prec === 'road' || r.prec === 'lane' ? '（路段位置）' : r.prec === 'area' ? '（行政區中心）' : '';
+  setLocation(r.lat, r.lon, { name: r.name, prefix, zoom: r.prec === 'area' ? 13 : r.prec === 'road' ? 16 : 17 });
+  if (r.prec === 'road' || r.prec === 'area') toast('找不到精確門牌，已定位到較大範圍，請拖曳標記微調', 4200);
+  state.recent = [{ name: r.name, sub: r.sub, lat: r.lat, lon: r.lon, prec: r.prec }, ...state.recent.filter(x => haversineKm(x.lat, x.lon, r.lat, r.lon) > 0.05)].slice(0, 6);
+  saveLS('dwc_recent', state.recent);
+}
+let searchSeq = 0;
+async function runSearch(raw) {
+  const q = raw.trim(); if (!q) return;
+  const seq = ++searchSeq, c = parseCoordsInput(q);
+  if (c) {
+    if (c.short) { showDrop('<li class="tip">⚠️ 短網址（maps.app.goo.gl）無法直接解析：請先在瀏覽器開啟，等 Google 地圖載入後複製網址列的完整網址再貼上；或在地點上按右鍵複製座標。</li>'); return; }
+    hideDrop(); setLocation(c.lat, c.lon, { name: c.label, zoom: 16 }); return;
+  }
+  const fav = state.favs.find(f => f.name === q);
+  if (fav) { hideDrop(); goFav(fav.id); return; }
+  const { stages, parsed } = buildStages(q);
+  const prog = (t) => { if (seq === searchSeq) showDrop(`<li class="info"><span class="spinner"></span> ${esc(t)}</li>`); };
+  prog('搜尋中…');
+  const photonP = photonSearch(stages[0].q).catch(() => []);
+  let nom = [], used = null;
+  for (let k = 0; k < stages.length; k++) {
+    if (seq !== searchSeq) return;
+    if (k > 0) { prog(`找不到完整地址，改用「${stages[k].label}」搜尋：${stages[k].q}`); await sleep(1100); }
+    try { nom = await nominatimSearch(stages[k].q, stages[k].tw); } catch (e) { nom = []; if (e.name === 'TypeError') break; }
+    if (nom.length) { used = stages[k]; break; }
+  }
+  const ph = await photonP;
+  if (seq !== searchSeq) return;
+  if (used && ['lane', 'road', 'area'].includes(used.level)) nom.forEach(r => { if (PREC_RANK[r.prec] < PREC_RANK[used.level]) r.prec = used.level; });
+  let all = dedupe([...nom, ...ph]);
+  if (parsed) all.sort((a, b) => PREC_RANK[a.prec] - PREC_RANK[b.prec]);
+  all = all.slice(0, 10);
+  if (!all.length) { showDrop(`<li class="info">找不到「${esc(q)}」。試試只輸入路名或地標、加上縣市，或改用座標。</li>${GOOGLE_TIP}`); return; }
+  const note = used && !['full', 'house'].includes(used.level) ? `<li class="head">⚠️ 找不到完整門牌，以下為「${esc(used.label)}」層級結果</li>` : '';
+  showDrop(note + all.map(itemHtml).join('') + GOOGLE_TIP, all);
+}
+let suggestTimer = null;
+els.searchInput.addEventListener('input', () => {
+  clearTimeout(suggestTimer);
+  const v = els.searchInput.value.trim();
+  if (!v) { showHome(); return; }
+  if (v.length < 2 || parseCoordsInput(v)) { hideDrop(); return; }
+  suggestTimer = setTimeout(async () => {
+    const seq = ++searchSeq;
+    try {
+      const list = dedupe(await photonSearch(normalizeTW(v), 6));
+      if (seq !== searchSeq || els.searchInput.value.trim() !== v) return;
+      const favHits = state.favs.filter(f => f.name.includes(v)).map(f => ({ name: f.name, lat: f.lat, lon: f.lon, prec: 'poi', icon: f.icon, src: '常用', fav: f.id }));
+      const items = [...favHits, ...list];
+      showDrop(items.length ? '<li class="head">建議（按 Enter 進行完整地址搜尋）</li>' + items.map(itemHtml).join('') : '<li class="info">按 Enter 進行完整地址搜尋</li>', items);
+    } catch (e) { /* 建議失敗不打擾使用者 */ }
+  }, 450);
+});
+els.searchInput.addEventListener('focus', () => { if (!els.searchInput.value.trim()) showHome(); });
+els.searchInput.addEventListener('keydown', (e) => {
+  if (!els.results.classList.contains('show') || !dropItems.length) return;
+  const lis = els.results.querySelectorAll('li.item');
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    activeItem = (activeItem + (e.key === 'ArrowDown' ? 1 : -1) + lis.length) % lis.length;
+    lis.forEach((li, k) => li.classList.toggle('active', k === activeItem));
+    lis[activeItem]?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && activeItem >= 0) { e.preventDefault(); chooseItem(dropItems[Number(lis[activeItem].dataset.k)]); }
+  else if (e.key === 'Escape') hideDrop();
+});
+els.results.addEventListener('click', (e) => { const li = e.target.closest('li.item'); if (li) chooseItem(dropItems[Number(li.dataset.k)]); });
+els.searchForm.addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(suggestTimer); runSearch(els.searchInput.value); });
+document.addEventListener('click', (e) => { if (!els.searchForm.contains(e.target)) hideDrop(); });
+let reverseTimer = null;
+function reverseGeocode(lat, lon) {
+  clearTimeout(reverseTimer);
+  reverseTimer = setTimeout(async () => {
+    if (state.reverseAbort) state.reverseAbort.abort();
+    const ctrl = new AbortController(); state.reverseAbort = ctrl;
+    try {
+      const res = await fetch(nominatimUrl('reverse', { lat: lat.toFixed(5), lon: lon.toFixed(5), zoom: '16' }), { signal: ctrl.signal });
+      const d = await res.json();
+      if (state.lat !== lat || state.lon !== lon) return;
+      const name = d && !d.error ? (d.name ? `${d.name}・` : '') + (d.display_name || '').split(',').slice(d.name ? 1 : 0, 3).map(s => s.trim()).join(', ') : '自訂位置';
+      state.placeName = name; els.locName.textContent = name;
+      saveLS('dwc_location', { lat, lon, name });
+    } catch (err) { if (err.name !== 'AbortError' && state.lat === lat) els.locName.textContent = '自訂位置'; }
+  }, 700);
+}
+
+/* =========================================================================
+ *  常用地點
+ * ========================================================================= */
+function saveFavs() { saveLS('dwc_favs', state.favs); renderFavs(); drawFavs(); }
+function currentFav() { return state.lat == null ? null : state.favs.find(f => haversineKm(f.lat, f.lon, state.lat, state.lon) < 0.05); }
+function renderFavs() {
+  const cur = currentFav();
+  els.favChips.innerHTML = state.favs.length ? state.favs.map(f => {
+    const st = state.favStatus[f.id];
+    const tip = st ? `現在：${STATUS_SHORT[st.status]}・關鍵風速 ${fmt(st.crit)} m/s${st.reason ? '・' + st.reason : ''}` : '狀態載入中';
+    return `<button class="chip${cur && cur.id === f.id ? ' active' : ''}" type="button" data-id="${f.id}" title="${esc(tip)}"><i class="dot ${st ? 's-' + st.status : ''}"></i>${esc(f.icon)} ${esc(f.name)}${st ? ` <small>${st.icon}${fmt(st.crit, 0)}</small>` : ''}</button>`;
+  }).join('') : '<span class="fav-empty">⭐ 選好地點後按地圖下方的 ☆，就能收藏常用地點</span>';
+  els.starBtn.textContent = cur ? '★' : '☆';
+  els.starBtn.title = cur ? `已收藏為「${cur.name}」` : '收藏此地點';
+}
+function goFav(id) { const f = state.favs.find(x => x.id === id); if (f) setLocation(f.lat, f.lon, { name: f.name, prefix: f.icon + ' ', zoom: 15 }); }
+els.favChips.addEventListener('click', (e) => { const c = e.target.closest('.chip'); if (c) goFav(c.dataset.id); });
+async function refreshFavStatus() {
+  if (!state.favs.length) return;
+  try {
+    const res = await fetch(omUrl(state.favs.map(f => f.lat.toFixed(4)).join(','), state.favs.map(f => f.lon.toFixed(4)).join(','), 2));
+    if (!res.ok) return;
+    const data = await res.json();
+    state.favRaw = { list: Array.isArray(data) ? data : [data], ids: state.favs.map(f => f.id) };
+    applyFavRaw();
+  } catch (e) { console.warn('常用地點狀態取得失敗', e); }
+}
+function applyFavRaw() {
+  const { list, ids } = state.favRaw || {};
+  if (!list) return;
+  ids.forEach((id, k) => {
+    const d = list[k]; if (!d || !d.hourly) return;
+    const hrs = toHours(d.hourly), ev = evaluateHour(hrs[nowIndex(hrs, d.utc_offset_seconds)]);
+    state.favStatus[id] = { status: ev.status, crit: ev.crit, icon: ev.icon, reason: ev.reasons[0] || '' };
+  });
+  renderFavs();
+}
+
+/* ---- 對話框 ---- */
+function openModal(id) { $(id).classList.add('show'); }
+function closeModal(id) { $(id).classList.remove('show'); }
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-close]'); if (c) closeModal(c.dataset.close);
+  const o = e.target.closest('[data-open]'); if (o) openModal(o.dataset.open);
+  if (e.target.classList.contains('modal')) e.target.classList.remove('show');
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.modal.show').forEach(m => m.classList.remove('show')); });
+$('setBtn').addEventListener('click', () => openModal('settingsModal'));
+$('aboutBtn').addEventListener('click', () => openModal('aboutModal'));
+
+function openFavEditor() {
+  if (state.lat == null) { toast('請先選擇一個地點'); return; }
+  if (currentFav()) { openFavManager(); return; }
+  if (state.favs.length >= FAV_MAX) { toast(`最多 ${FAV_MAX} 個常用地點，請先刪除部分`); return; }
+  const defName = (state.placeName || '').split(/[・,，]/)[0].replace(/^（.+?）/, '').replace(/^座標.*/, '').slice(0, 16) || '我的飛點';
+  let icon = '📍';
+  $('dlgBox').innerHTML = `
+    <h3>⭐ 收藏為常用地點 <button class="close-x" data-close="dlg" aria-label="關閉">✕</button></h3>
+    <label class="field"><span>標籤名稱</span><input id="favName" maxlength="20" value="${esc(defName)}"></label>
+    <div class="field"><span>圖示</span><div class="icon-pick" id="iconPick">${FAV_ICONS.map(i => `<button type="button" data-i="${i}" class="${i === icon ? 'on' : ''}">${i}</button>`).join('')}</div></div>
+    <p class="muted" style="font-size:12px">座標：${state.lat.toFixed(6)}, ${state.lon.toFixed(6)}</p>
+    <div class="btn-row"><button class="btn btn-primary" id="favSave" type="button">儲存</button><button class="btn btn-ghost" data-close="dlg" type="button">取消</button></div>`;
+  openModal('dlg');
+  const input = $('favName'); input.focus(); input.select();
+  $('iconPick').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; icon = b.dataset.i; $('iconPick').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+  const save = () => {
+    const name = input.value.trim() || defName;
+    state.favs.push({ id: 'f' + Date.now().toString(36), name, icon, lat: state.lat, lon: state.lon });
+    saveFavs(); closeModal('dlg'); toast(`已收藏「${name}」`);
+    state.placeName = name; els.locName.textContent = icon + ' ' + name;
+    refreshFavStatus();
+  };
+  $('favSave').onclick = save;
+  input.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+}
+function openFavManager() {
+  const rows = state.favs.map((f, k) => `
+    <div class="fav-row" data-id="${f.id}">
+      <select aria-label="圖示">${FAV_ICONS.map(i => `<option ${i === f.icon ? 'selected' : ''}>${i}</option>`).join('')}</select>
+      <div><input value="${esc(f.name)}" maxlength="20" aria-label="名稱"><small>${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}</small></div>
+      <div class="acts">
+        <button class="btn btn-ghost btn-sm" data-act="up" ${k === 0 ? 'disabled' : ''} title="上移" aria-label="上移">↑</button>
+        <button class="btn btn-ghost btn-sm" data-act="go">前往</button>
+        <button class="btn btn-danger btn-sm" data-act="del">刪除</button>
+      </div>
+    </div>`).join('');
+  $('dlgBox').innerHTML = `
+    <h3>⭐ 常用地點 <button class="close-x" data-close="dlg" aria-label="關閉">✕</button></h3>
+    ${state.favs.length ? rows : '<p class="muted">尚無常用地點。</p>'}
+    <div class="btn-row" style="margin-top:12px">
+      <button class="btn btn-primary btn-sm" id="favAddHere" type="button">＋ 收藏目前地點</button>
+      <button class="btn btn-ghost btn-sm" id="favExport" type="button" ${state.favs.length ? '' : 'disabled'}>匯出（複製）</button>
+      <label class="btn btn-ghost btn-sm" style="cursor:pointer">匯入檔案<input type="file" id="favImport" accept=".json,application/json" hidden></label>
+    </div>
+    <p class="muted" style="font-size:12px">匯出的文字可存成 .json 檔，在其他電腦或手機匯入。</p>`;
+  openModal('dlg');
+  const box = $('dlgBox');
+  box.querySelectorAll('.fav-row').forEach(row => {
+    const f = state.favs.find(x => x.id === row.dataset.id);
+    row.querySelector('select').onchange = (e) => { f.icon = e.target.value; saveFavs(); };
+    row.querySelector('input').onchange = (e) => { f.name = e.target.value.trim() || f.name; saveFavs(); };
+  });
+  box.onclick = (e) => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const id = b.closest('.fav-row').dataset.id, idx = state.favs.findIndex(x => x.id === id);
+    if (b.dataset.act === 'del') { state.favs.splice(idx, 1); delete state.favStatus[id]; saveFavs(); openFavManager(); refreshFavStatus(); }
+    if (b.dataset.act === 'up' && idx > 0) { [state.favs[idx - 1], state.favs[idx]] = [state.favs[idx], state.favs[idx - 1]]; saveFavs(); openFavManager(); refreshFavStatus(); }
+    if (b.dataset.act === 'go') { closeModal('dlg'); goFav(id); }
+  };
+  $('favAddHere').onclick = () => { closeModal('dlg'); openFavEditor(); };
+  $('favExport').onclick = () => copyText(JSON.stringify(state.favs.map(({ name, icon, lat, lon }) => ({ name, icon, lat, lon }))), '已複製，可存成 .json 檔');
+  $('favImport').onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      const arr = JSON.parse(await file.text());
+      const valid = (Array.isArray(arr) ? arr : []).filter(x => x && typeof x.lat === 'number' && typeof x.lon === 'number')
+        .map((x, k) => ({ id: 'f' + Date.now().toString(36) + k, name: String(x.name || '匯入地點').slice(0, 20), icon: FAV_ICONS.includes(x.icon) ? x.icon : '📍', lat: x.lat, lon: x.lon }));
+      if (!valid.length) { toast('檔案中沒有有效的地點'); return; }
+      state.favs = [...state.favs, ...valid].slice(0, FAV_MAX);
+      saveFavs(); openFavManager(); refreshFavStatus(); toast(`已匯入 ${valid.length} 個地點`);
+    } catch (err) { toast('匯入失敗：檔案格式錯誤'); }
+  };
+}
+$('favManageBtn').addEventListener('click', openFavManager);
+els.starBtn.addEventListener('click', openFavEditor);
+
+/* =========================================================================
+ *  連線診斷
+ * ========================================================================= */
+async function testUrl(url, ms = 8000) {
+  const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), ms), t0 = Date.now();
+  try { const res = await fetch(url, { signal: ctrl.signal }); return { ok: res.ok, msg: res.ok ? `正常（${Date.now() - t0} ms）` : `伺服器回應 ${res.status}` }; }
+  catch (e) { return { ok: false, msg: e.name === 'AbortError' ? '逾時無回應' : '連線被拒或被封鎖' }; }
+  finally { clearTimeout(t); }
+}
+function testImage(url, ms = 8000) {
+  return new Promise(resolve => {
+    const img = new Image(), t = setTimeout(() => { img.src = ''; resolve({ ok: false, msg: '逾時無回應' }); }, ms);
+    img.onload = () => { clearTimeout(t); resolve({ ok: true, msg: '正常' }); };
+    img.onerror = () => { clearTimeout(t); resolve({ ok: false, msg: '無法載入' }); };
+    img.src = url;
+  });
+}
+async function runDiagnostics() {
+  const out = $('diagOut'), btn = $('diagBtn');
+  btn.disabled = true; out.innerHTML = '<span class="spinner"></span> 檢查中…';
+  let inFrame = false; try { inFrame = window.top !== window.self; } catch (e) { inFrame = true; }
+  const local = !location.protocol.startsWith('http');
+  const items = [
+    { name: '開啟方式', ok: true, msg: `${location.protocol}//${location.host || '（本機檔案）'}${inFrame ? '・在內嵌框架中' : ''}` },
+    { name: '網路狀態', ok: navigator.onLine, msg: navigator.onLine ? '已連線' : '裝置目前離線' },
+    { name: '地圖套件 Leaflet', ok: typeof window.L !== 'undefined', msg: typeof window.L !== 'undefined' ? '已載入' : '未載入（unpkg 與 cdnjs 都失敗）' },
+    { name: 'GPS 定位', ok: 'geolocation' in navigator && window.isSecureContext !== false, msg: !('geolocation' in navigator) ? '瀏覽器不支援' : window.isSecureContext === false ? '非安全連線（需 HTTPS）' : '可使用（仍需允許權限）' }
+  ];
+  const r = await Promise.all([
+    testImage('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/7/55/107'),
+    testUrl('https://api.open-meteo.com/v1/forecast?latitude=25&longitude=121.5&hourly=wind_speed_10m&forecast_days=1'),
+    testUrl(nominatimUrl('search', { q: 'Taipei', limit: '1' })),
+    testUrl('https://photon.komoot.io/api/?q=Taipei&limit=1'),
+    testUrl(`${IEM_BASE}/geojson/network.py?network=TW__ASOS`)
+  ]);
+  items.push({ name: '底圖：國土測繪中心', ...r[0] }, { name: 'Open-Meteo 天氣預報', ...r[1] }, { name: '地址搜尋：Nominatim', ...r[2] },
+    { name: '地址搜尋：Photon', ...r[3] }, { name: 'IEM 機場測站實測', ...r[4] },
+    { name: '底圖：OpenStreetMap', ok: !local, msg: local ? '本機檔案開啟時會被擋（需 Referer），上傳成網站後即可使用' : '可使用' });
+  let tip = '';
+  if (r.every(x => !x.ok) && navigator.onLine) tip = `<div class="diag-tip">💡 所有外部服務都連不上，通常是檔案在 App 內建「預覽」中開啟（LINE、檔案 App、雲端硬碟等），預覽會封鎖外部連線與定位。請下載後用 <b>Chrome／Edge／Safari</b> 開啟，或上傳到 GitHub Pages、Netlify 以網址開啟。</div>`;
+  else if (!r[2].ok && !r[3].ok) tip = '<div class="diag-tip">💡 兩個地址搜尋服務都失敗：可改用 📡 定位、點地圖，或貼上座標／Google 地圖網址。</div>';
+  out.innerHTML = `<ul class="diag-list">${items.map(it => `<li><span>${it.ok ? '✅' : '❌'}</span><div>${esc(it.name)}<small>${esc(it.msg)}</small></div></li>`).join('')}</ul>${tip}`;
+  btn.disabled = false;
+}
+$('diagBtn').addEventListener('click', runDiagnostics);
+
+/* =========================================================================
+ *  初始化
+ * ========================================================================= */
+function locFromHash() {
+  const m = decodeURIComponent(location.hash.slice(1)).match(/^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const lat = Number(m[1]), lon = Number(m[2]);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+(function init() {
+  const s = loadLS('dwc_settings');
+  if (s && BEAUFORT_MAX[s.level] && [0, 1, 2].includes(s.buffer) && [10, 80, 120].includes(s.alt)) state.settings = { ...state.settings, ...s };
+  renderSettings();
+  const tab = loadLS('dwc_tab'); if (['data', 'air', 'obs'].includes(tab)) state.infoTab = tab;
+  const favs = loadLS('dwc_favs'); if (Array.isArray(favs)) state.favs = favs.filter(f => f && typeof f.lat === 'number' && typeof f.lon === 'number' && f.id);
+  const rec = loadLS('dwc_recent'); if (Array.isArray(rec)) state.recent = rec.filter(r => r && typeof r.lat === 'number');
+  renderFavs(); drawFavs();
+  const z = loadLS('dwc_zones'); if (z && Array.isArray(z.features)) { state.zones = z; drawZones(false); }
+  // 分享連結（#緯度,經度）優先，其次是上次的地點
+  const fromHash = locFromHash(), loc = loadLS('dwc_location');
+  if (fromHash) setLocation(fromHash.lat, fromHash.lon, { zoom: 14 });
+  else if (loc && typeof loc.lat === 'number' && typeof loc.lon === 'number') setLocation(loc.lat, loc.lon, { name: loc.name || undefined, zoom: 12 });
+  window.addEventListener('hashchange', () => { const h = locFromHash(); if (h && (Math.abs(h.lat - state.lat) > 1e-5 || Math.abs(h.lon - state.lon) > 1e-5)) setLocation(h.lat, h.lon, { zoom: 14 }); });
+  refreshFavStatus();
+  setInterval(() => { if (document.visibilityState !== 'visible') return; if (state.lat != null) loadAll(state.lat, state.lon); refreshFavStatus(); }, 600000);
+  if (map) { const ro = new ResizeObserver(() => map.invalidateSize()); ro.observe($('map')); setTimeout(() => map.invalidateSize(), 300); }
+  else { openModal('aboutModal'); runDiagnostics(); }
+})();
+</script>
+</body>
+</html>

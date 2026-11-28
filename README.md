@@ -4,6 +4,8 @@
 
 **👉 線上使用：https://samlin0925.github.io/drone-wind-check/**
 
+![遊戲執行畫面](desc.PNG)
+
 ---
 
 ## 為什麼做這個？
@@ -50,7 +52,7 @@
 
 1. Fork 或下載本專案
 2. 到 **Settings → Pages**，Source 選 `main` 分支，儲存
-3. 稍等一下就會得到 `https://你的帳號.github.io/專案名稱/`
+3. 稍等一下就會得到 `https://samlin0925.github.io/drone-wind-check/`
 
 > 建議以網址（HTTPS）開啟：GPS 定位、OpenStreetMap 底圖在本機檔案開啟時可能無法使用。
 
